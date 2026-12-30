@@ -2,7 +2,7 @@
 ; Instala em: C:\ProgramData\obs-studio\plugins\obs-coe-multistream\obs-coe-multistream.dll
 ; Conforme https://obsproject.com/kb/legacy-plugin-locations (sem aviso "Legacy" no OBS 33+)
 #define MyAppName "COE Streamers Multistream Plugin (OBS)"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.2.1"
 #define MyAppPublisher "COE Family • COE Streamers"
 #define MyAppURL "https://github.com/marcelomatz/obs-coe-multistream"
 
@@ -13,6 +13,7 @@ AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 DefaultDirName={commonappdata}\obs-studio\plugins\obs-coe-multistream
+UsePreviousAppDir=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 OutputDir=..\dist
@@ -40,6 +41,7 @@ Source: "..\data\locale\*"; DestDir: "{app}\data\locale"; Flags: ignoreversion r
 
 [InstallDelete]
 ; Remove eventuais instalações antigas em caminhos legados para evitar duplicidade e aviso "Legacy"
+Type: files; Name: "{autopf}\obs-studio\obs-coe-multistream.dll"
 Type: files; Name: "{autopf}\obs-studio\obs-plugins\64bit\obs-coe-multistream.dll"
 Type: files; Name: "{commonappdata}\obs-studio\plugins\obs-coe-multistream\bin\64bit\obs-coe-multistream.dll"
 Type: dirifempty; Name: "{commonappdata}\obs-studio\plugins\obs-coe-multistream\bin\64bit"
