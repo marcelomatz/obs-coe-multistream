@@ -36,6 +36,9 @@ jobs:
           Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/archive/refs/tags/${env:OBS_VERSION}.zip" -OutFile $srcZip
           Expand-Archive -Path $srcZip -DestinationPath obs-sdk/src -Force
 
+          # 2.5. Baixa obs-websocket-api.h oficial (obs-websocket é submodule no tag do obs-studio)
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/obsproject/obs-websocket/master/lib/obs-websocket-api.h" -OutFile "obs-sdk/gen/obs-websocket-api.h"
+
           # 3. Gera obsconfig.h compatível com OBS 30.2.3
           @"
           #pragma once
@@ -74,6 +77,7 @@ jobs:
             "-DOBS_FRONTEND_LIB_FILE=$feLib"
 
           cmake --build build --config Release
+          if ($LASTEXITCODE -ne 0) { throw "CMake build failed." }
 
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item build/Release/obs-coe-multistream.dll dist/obs-coe-multistream.dll -Force
