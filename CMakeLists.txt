@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(obs-coe-multistream VERSION 1.2.1 LANGUAGES CXX)
+project(obs-coe-multistream VERSION 1.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,6 +16,12 @@ add_library(obs-coe-multistream MODULE
   src/multistream-dock.cpp
   src/plugin-updater.hpp
   src/plugin-updater.cpp
+  src/coe-studio-client.hpp
+  src/coe-studio-client.cpp
+  src/coe-audio-panel.hpp
+  src/coe-audio-panel.cpp
+  src/coe-scenes-panel.hpp
+  src/coe-scenes-panel.cpp
 )
 
 set_target_properties(obs-coe-multistream PROPERTIES

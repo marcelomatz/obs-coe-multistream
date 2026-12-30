@@ -2,7 +2,7 @@
 ; Instala em: C:\ProgramData\obs-studio\plugins\obs-coe-multistream\obs-coe-multistream.dll
 ; Conforme https://obsproject.com/kb/legacy-plugin-locations (sem aviso "Legacy" no OBS 33+)
 #define MyAppName "COE Streamers Multistream Plugin (OBS)"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "COE Family • COE Streamers"
 #define MyAppURL "https://github.com/marcelomatz/obs-coe-multistream"
 

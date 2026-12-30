@@ -1,11 +1,14 @@
 #pragma once
 
+#include "coe-studio-client.hpp"
 #include "multistream-manager.hpp"
 
 #include <QDialog>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+
+#include <vector>
 
 class QCheckBox;
 class QComboBox;
@@ -15,9 +18,13 @@ class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QSpinBox;
+class QTabWidget;
+class QTextBrowser;
 
 namespace coe {
 
+class CoeAudioPanel;
+class CoeScenesPanel;
 class PluginUpdater;
 
 class TargetEditorDialog : public QDialog {
@@ -56,6 +63,7 @@ public:
 
 public slots:
   void RefreshFromManager();
+  void RefreshScenesFromObs();
 
 private slots:
   void OnAddTargetClicked();
@@ -64,11 +72,23 @@ private slots:
   void OnPollLiveStats();
   void OnCheckUpdatesClicked();
   void OnInstallUpdateClicked();
+  void OnApplyMetaClicked();
+  void OnConnectCoeClicked();
+  void OnChatFilterChanged(int index);
 
 private:
+  QWidget *BuildStreamTab();
+  QWidget *BuildMultichatTab();
+  QWidget *BuildStatsTab();
   void RebuildCards();
+  void RenderChatMessages();
+  void UpdateStatsView();
 
   PluginUpdater *updater_ = nullptr;
+  CoeStudioClient *studioClient_ = nullptr;
+  CoeAudioPanel *audioPanel_ = nullptr;
+  CoeScenesPanel *scenesPanel_ = nullptr;
+
   QString pendingUpdateVersion_;
   QString pendingUpdateUrl_;
 
@@ -77,11 +97,37 @@ private:
   QPushButton *updateNowBtn_ = nullptr;
   QProgressBar *updateProgress_ = nullptr;
 
+  QTabWidget *tabs_ = nullptr;
+
+  // Aba 1: Transmissão + Título/Categoria por plataforma
   QLabel *summaryLabel_ = nullptr;
-  QLabel *versionStatusLabel_ = nullptr;
-  QPushButton *checkUpdateBtn_ = nullptr;
+  QComboBox *metaPlatformCombo_ = nullptr;
+  QLineEdit *metaTitleEdit_ = nullptr;
+  QLineEdit *metaCategoryEdit_ = nullptr;
+  QLabel *metaStatusLabel_ = nullptr;
   QWidget *cardsContainer_ = nullptr;
   QVBoxLayout *cardsLayout_ = nullptr;
+
+  // Aba 2: Multichat
+  QLineEdit *coeUrlEdit_ = nullptr;
+  QLineEdit *coeTokenEdit_ = nullptr;
+  QLabel *coeConnLabel_ = nullptr;
+  QComboBox *chatFilterCombo_ = nullptr;
+  QTextBrowser *chatView_ = nullptr;
+  std::vector<ChatMessage> chatMessages_;
+
+  // Aba 3: Audiência & Stats
+  QLabel *viewersTotalLabel_ = nullptr;
+  QLabel *viewersBreakdownLabel_ = nullptr;
+  QLabel *obsFpsLabel_ = nullptr;
+  QLabel *obsSkippedLabel_ = nullptr;
+  QLabel *obsLiveTimeLabel_ = nullptr;
+  QLabel *outputsStatsLabel_ = nullptr;
+  ViewerCounts lastViewers_;
+
+  // Rodapé
+  QLabel *versionStatusLabel_ = nullptr;
+  QPushButton *checkUpdateBtn_ = nullptr;
   QTimer *statsTimer_ = nullptr;
 };
 

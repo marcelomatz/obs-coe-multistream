@@ -1,6 +1,9 @@
 #include "multistream-dock.hpp"
+#include "coe-audio-panel.hpp"
+#include "coe-scenes-panel.hpp"
 #include "plugin-updater.hpp"
 
+#include <obs.h>
 #include <obs-frontend-api.h>
 
 #include <QCheckBox>
@@ -8,6 +11,7 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -16,9 +20,12 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
+#include <QTabWidget>
+#include <QTextBrowser>
 #include <QUuid>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <unordered_map>
 
 namespace coe {
@@ -75,6 +82,22 @@ constexpr EncoderOption kEncoders[] = {
     {"qsv_h264", "Intel QuickSync H.264"},
     {"x264", "CPU x264"},
 };
+
+QString PlatformBadgeColor(const QString &platform) {
+  if (platform == "twitch") return "#9146ff";
+  if (platform == "youtube") return "#ff2e4c";
+  if (platform == "kick") return "#53fc18";
+  if (platform == "pix") return "#10b981";
+  return "#6c6df5";
+}
+
+QString PlatformShortLabel(const QString &platform) {
+  if (platform == "twitch") return "TW";
+  if (platform == "youtube") return "YT";
+  if (platform == "kick") return "KK";
+  if (platform == "pix") return "PIX";
+  return "COE";
+}
 
 } // namespace
 
@@ -220,7 +243,7 @@ void TargetEditorDialog::OnPlatformChanged(int index) {
   rtmpEdit_->setText(QString::fromUtf8(p.rtmpUrl));
   bitrateSpin_->setValue(p.defaultBitrate);
   if (std::string(p.key) == "tiktok") {
-    resolutionCombo_->setCurrentIndex(3); // 1080x1920 vertical
+    resolutionCombo_->setCurrentIndex(3);
     customVideoCheck_->setChecked(true);
   }
 }
@@ -253,26 +276,28 @@ MultistreamTarget TargetEditorDialog::BuildTarget() const {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MultistreamDock
+// MultistreamDock (5 Abas: Transmissão | Multichat | Stats | COE Audio | Cenas)
 // ─────────────────────────────────────────────────────────────────────────────
 
 MultistreamDock::MultistreamDock(const QString &pluginVersion, QWidget *parent)
-    : QWidget(parent), updater_(new PluginUpdater(pluginVersion, this)) {
+    : QWidget(parent),
+      updater_(new PluginUpdater(pluginVersion, this)),
+      studioClient_(new CoeStudioClient(this)) {
   setObjectName("coeMultistreamDockWidget");
-  setMinimumWidth(280);
+  setMinimumWidth(310);
 
   auto *root = new QVBoxLayout(this);
-  root->setContentsMargins(8, 8, 8, 8);
-  root->setSpacing(8);
+  root->setContentsMargins(6, 6, 6, 6);
+  root->setSpacing(6);
 
-  // Banner discreto de Auto-Update (oculto até detectar versão nova)
+  // Banner discreto de Auto-Update
   updateBanner_ = new QFrame(this);
   updateBanner_->setVisible(false);
   updateBanner_->setStyleSheet(
       "QFrame { background: rgba(108, 109, 245, 0.16); border: 1px solid #6c6df5; border-radius: 8px; }");
   auto *ubLayout = new QVBoxLayout(updateBanner_);
-  ubLayout->setContentsMargins(8, 7, 8, 7);
-  ubLayout->setSpacing(5);
+  ubLayout->setContentsMargins(8, 6, 8, 6);
+  ubLayout->setSpacing(4);
 
   auto *ubRow = new QHBoxLayout();
   updateBannerLabel_ = new QLabel(updateBanner_);
@@ -292,63 +317,27 @@ MultistreamDock::MultistreamDock(const QString &pluginVersion, QWidget *parent)
   updateProgress_->setRange(0, 100);
   updateProgress_->setMaximumHeight(12);
   ubLayout->addWidget(updateProgress_);
-
   root->addWidget(updateBanner_);
 
-  // Cabeçalho
-  auto *header = new QHBoxLayout();
-  auto *title = new QLabel("<b>COE Multistream</b>", this);
-  summaryLabel_ = new QLabel("0 plataformas", this);
-  summaryLabel_->setStyleSheet("color: #94a3b8; font-size: 11px;");
-  header->addWidget(title);
-  header->addStretch(1);
-  header->addWidget(summaryLabel_);
-  root->addLayout(header);
+  // Abas principais do COE Studio no OBS
+  tabs_ = new QTabWidget(this);
+  tabs_->setDocumentMode(true);
+  tabs_->addTab(BuildStreamTab(), "Live");
+  tabs_->addTab(BuildMultichatTab(), "Chat");
+  tabs_->addTab(BuildStatsTab(), "Stats");
 
-  // Barra de ações principais
-  auto *actions = new QHBoxLayout();
-  actions->setSpacing(6);
+  audioPanel_ = new CoeAudioPanel(this);
+  tabs_->addTab(audioPanel_, "Áudio");
 
-  auto *addBtn = new QPushButton("+ Plataforma", this);
-  addBtn->setStyleSheet(
-      "QPushButton { background: #6c6df5; color: white; font-weight: bold; border-radius: 6px; padding: 5px 10px; }"
-      "QPushButton:hover { background: #5b5ce6; }");
-  connect(addBtn, &QPushButton::clicked, this, &MultistreamDock::OnAddTargetClicked);
+  scenesPanel_ = new CoeScenesPanel(this);
+  scenesPanel_->SetCoeOverlayConfig(studioClient_->BaseUrl(), studioClient_->AlertToken());
+  tabs_->addTab(scenesPanel_, "Cenas");
 
-  auto *startAllBtn = new QPushButton("Iniciar Todas", this);
-  startAllBtn->setStyleSheet(
-      "QPushButton { background: #10b981; color: #051b14; font-weight: bold; border-radius: 6px; padding: 5px 8px; }"
-      "QPushButton:hover { background: #34d399; }");
-  connect(startAllBtn, &QPushButton::clicked, this, &MultistreamDock::OnStartAllClicked);
+  root->addWidget(tabs_, 1);
 
-  auto *stopAllBtn = new QPushButton("Parar", this);
-  stopAllBtn->setStyleSheet(
-      "QPushButton { background: #ef4444; color: white; font-weight: bold; border-radius: 6px; padding: 5px 8px; }"
-      "QPushButton:hover { background: #f87171; }");
-  connect(stopAllBtn, &QPushButton::clicked, this, &MultistreamDock::OnStopAllClicked);
-
-  actions->addWidget(addBtn, 1);
-  actions->addWidget(startAllBtn);
-  actions->addWidget(stopAllBtn);
-  root->addLayout(actions);
-
-  // Área rolável de cards de plataformas
-  auto *scroll = new QScrollArea(this);
-  scroll->setWidgetResizable(true);
-  scroll->setFrameShape(QFrame::NoFrame);
-
-  cardsContainer_ = new QWidget(scroll);
-  cardsLayout_ = new QVBoxLayout(cardsContainer_);
-  cardsLayout_->setContentsMargins(0, 0, 0, 0);
-  cardsLayout_->setSpacing(8);
-  cardsLayout_->addStretch(1);
-
-  scroll->setWidget(cardsContainer_);
-  root->addWidget(scroll, 1);
-
-  // Rodapé com versão + botão de verificar atualização
+  // Rodapé com versão + botão de atualização
   auto *footerRow = new QHBoxLayout();
-  versionStatusLabel_ = new QLabel(QString("v%1 • COE Streamers").arg(pluginVersion), this);
+  versionStatusLabel_ = new QLabel(QString("v%1 • COE Studio OBS").arg(pluginVersion), this);
   versionStatusLabel_->setStyleSheet("color: #64748b; font-size: 10px;");
   checkUpdateBtn_ = new QPushButton("Atualizações", this);
   checkUpdateBtn_->setStyleSheet(
@@ -358,6 +347,37 @@ MultistreamDock::MultistreamDock(const QString &pluginVersion, QWidget *parent)
   footerRow->addWidget(versionStatusLabel_, 1);
   footerRow->addWidget(checkUpdateBtn_);
   root->addLayout(footerRow);
+
+  // Sinais do CoeStudioClient (Multichat + Audiência + Título/Categoria)
+  connect(studioClient_, &CoeStudioClient::ConnectionChanged, this,
+          [this](bool ok, const QString &text) {
+            coeConnLabel_->setText(text);
+            coeConnLabel_->setStyleSheet(
+                ok ? "color: #34d399; font-size: 10px; font-weight: bold;"
+                   : "color: #f59e0b; font-size: 10px;");
+          });
+
+  connect(studioClient_, &CoeStudioClient::ChatMessageReceived, this,
+          [this](const ChatMessage &msg) {
+            chatMessages_.push_back(msg);
+            if (chatMessages_.size() > 120) {
+              chatMessages_.erase(chatMessages_.begin());
+            }
+            RenderChatMessages();
+          });
+
+  connect(studioClient_, &CoeStudioClient::ViewerCountsUpdated, this,
+          [this](const ViewerCounts &vc) {
+            lastViewers_ = vc;
+            UpdateStatsView();
+          });
+
+  connect(studioClient_, &CoeStudioClient::StreamMetaResult, this,
+          [this](bool ok, const QString &msg) {
+            metaStatusLabel_->setText(msg);
+            metaStatusLabel_->setStyleSheet(
+                ok ? "color: #34d399; font-size: 10px;" : "color: #fda4af; font-size: 10px;");
+          });
 
   // Sinais do Auto-Updater
   connect(updater_, &PluginUpdater::UpdateAvailable, this,
@@ -411,16 +431,350 @@ MultistreamDock::MultistreamDock(const QString &pluginVersion, QWidget *parent)
     updateProgress_->setValue(100);
   });
 
-  // Checagem silenciosa em segundo plano 4s após abrir o OBS
+  // Checagem silenciosa de atualização 4s após abrir o OBS
   QTimer::singleShot(4000, this, [this]() { updater_->CheckForUpdates(false); });
 
-  // Timer leve de 1.5s para atualizar bitrate/status ao vivo
+  // Conecta ao Multichat SSE automaticamente se o Token já estiver salvo
+  if (!studioClient_->AlertToken().isEmpty()) {
+    QTimer::singleShot(1500, studioClient_, &CoeStudioClient::ConnectStream);
+  }
+
+  // Timer de telemetria (1.5s)
   statsTimer_ = new QTimer(this);
   statsTimer_->setInterval(1500);
   connect(statsTimer_, &QTimer::timeout, this, &MultistreamDock::OnPollLiveStats);
   statsTimer_->start();
 
   RebuildCards();
+  UpdateStatsView();
+}
+
+QWidget *MultistreamDock::BuildStreamTab() {
+  auto *page = new QWidget(this);
+  auto *root = new QVBoxLayout(page);
+  root->setContentsMargins(4, 6, 4, 4);
+  root->setSpacing(7);
+
+  // Card de Título & Categoria por Plataforma
+  auto *metaCard = new QFrame(page);
+  metaCard->setStyleSheet(
+      "QFrame { background: rgba(30, 41, 59, 0.5); border: 1px solid #334155; border-radius: 8px; }");
+  auto *ml = new QVBoxLayout(metaCard);
+  ml->setContentsMargins(8, 7, 8, 7);
+  ml->setSpacing(5);
+
+  auto *mTop = new QHBoxLayout();
+  auto *mLbl = new QLabel("<b>Título & Categoria da Live</b>", metaCard);
+  mLbl->setStyleSheet("border: none; background: transparent; font-size: 11px;");
+  metaPlatformCombo_ = new QComboBox(metaCard);
+  metaPlatformCombo_->addItem("Todas", "all");
+  metaPlatformCombo_->addItem("Twitch", "twitch");
+  metaPlatformCombo_->addItem("YouTube", "youtube");
+  metaPlatformCombo_->addItem("Kick", "kick");
+  metaPlatformCombo_->addItem("TikTok", "tiktok");
+  metaPlatformCombo_->setMaximumWidth(95);
+  mTop->addWidget(mLbl, 1);
+  mTop->addWidget(metaPlatformCombo_);
+  ml->addLayout(mTop);
+
+  metaTitleEdit_ = new QLineEdit(metaCard);
+  metaTitleEdit_->setPlaceholderText("Título da transmissão...");
+  ml->addWidget(metaTitleEdit_);
+
+  auto *catRow = new QHBoxLayout();
+  metaCategoryEdit_ = new QLineEdit(metaCard);
+  metaCategoryEdit_->setPlaceholderText("Categoria / Jogo (ex.: GTA V, Just Chatting)");
+  auto *applyMetaBtn = new QPushButton("Aplicar", metaCard);
+  applyMetaBtn->setMaximumWidth(68);
+  applyMetaBtn->setStyleSheet(
+      "QPushButton { background: #6c6df5; color: white; font-weight: bold; border-radius: 5px; padding: 4px 8px; font-size: 10px; }");
+  connect(applyMetaBtn, &QPushButton::clicked, this, &MultistreamDock::OnApplyMetaClicked);
+  catRow->addWidget(metaCategoryEdit_, 1);
+  catRow->addWidget(applyMetaBtn);
+  ml->addLayout(catRow);
+
+  metaStatusLabel_ = new QLabel("", metaCard);
+  metaStatusLabel_->setStyleSheet("border: none; background: transparent; font-size: 10px;");
+  ml->addWidget(metaStatusLabel_);
+
+  root->addWidget(metaCard);
+
+  // Cabeçalho Multistream + ações
+  auto *header = new QHBoxLayout();
+  auto *title = new QLabel("<b>Destinos Multistream</b>", page);
+  summaryLabel_ = new QLabel("0 plataformas", page);
+  summaryLabel_->setStyleSheet("color: #94a3b8; font-size: 10px;");
+  header->addWidget(title);
+  header->addStretch(1);
+  header->addWidget(summaryLabel_);
+  root->addLayout(header);
+
+  auto *actions = new QHBoxLayout();
+  actions->setSpacing(5);
+
+  auto *addBtn = new QPushButton("+ Plataforma", page);
+  addBtn->setStyleSheet(
+      "QPushButton { background: #6c6df5; color: white; font-weight: bold; border-radius: 6px; padding: 5px 8px; font-size: 11px; }"
+      "QPushButton:hover { background: #5b5ce6; }");
+  connect(addBtn, &QPushButton::clicked, this, &MultistreamDock::OnAddTargetClicked);
+
+  auto *startAllBtn = new QPushButton("Iniciar Todas", page);
+  startAllBtn->setStyleSheet(
+      "QPushButton { background: #10b981; color: #051b14; font-weight: bold; border-radius: 6px; padding: 5px 8px; font-size: 11px; }");
+  connect(startAllBtn, &QPushButton::clicked, this, &MultistreamDock::OnStartAllClicked);
+
+  auto *stopAllBtn = new QPushButton("Parar", page);
+  stopAllBtn->setStyleSheet(
+      "QPushButton { background: #ef4444; color: white; font-weight: bold; border-radius: 6px; padding: 5px 8px; font-size: 11px; }");
+  connect(stopAllBtn, &QPushButton::clicked, this, &MultistreamDock::OnStopAllClicked);
+
+  actions->addWidget(addBtn, 1);
+  actions->addWidget(startAllBtn);
+  actions->addWidget(stopAllBtn);
+  root->addLayout(actions);
+
+  auto *scroll = new QScrollArea(page);
+  scroll->setWidgetResizable(true);
+  scroll->setFrameShape(QFrame::NoFrame);
+
+  cardsContainer_ = new QWidget(scroll);
+  cardsLayout_ = new QVBoxLayout(cardsContainer_);
+  cardsLayout_->setContentsMargins(0, 0, 0, 0);
+  cardsLayout_->setSpacing(7);
+  cardsLayout_->addStretch(1);
+
+  scroll->setWidget(cardsContainer_);
+  root->addWidget(scroll, 1);
+
+  return page;
+}
+
+QWidget *MultistreamDock::BuildMultichatTab() {
+  auto *page = new QWidget(this);
+  auto *root = new QVBoxLayout(page);
+  root->setContentsMargins(4, 6, 4, 4);
+  root->setSpacing(6);
+
+  // Conexão rápida com servidor COE Streamers
+  auto *connRow = new QHBoxLayout();
+  coeUrlEdit_ = new QLineEdit(studioClient_->BaseUrl(), page);
+  coeUrlEdit_->setPlaceholderText("http://127.0.0.1:3340");
+  coeTokenEdit_ = new QLineEdit(studioClient_->AlertToken(), page);
+  coeTokenEdit_->setEchoMode(QLineEdit::Password);
+  coeTokenEdit_->setPlaceholderText("Token do COE (overlay)");
+  auto *connBtn = new QPushButton("Ligar", page);
+  connBtn->setMaximumWidth(56);
+  connBtn->setStyleSheet(
+      "QPushButton { background: #6c6df5; color: white; font-weight: bold; border-radius: 5px; padding: 4px 6px; font-size: 10px; }");
+  connect(connBtn, &QPushButton::clicked, this, &MultistreamDock::OnConnectCoeClicked);
+
+  connRow->addWidget(coeUrlEdit_, 1);
+  connRow->addWidget(coeTokenEdit_, 1);
+  connRow->addWidget(connBtn);
+  root->addLayout(connRow);
+
+  // Filtro: Multichat (Todos) vs Chat de 1 plataforma
+  auto *filterRow = new QHBoxLayout();
+  chatFilterCombo_ = new QComboBox(page);
+  chatFilterCombo_->addItem("Multichat (Todas)", "all");
+  chatFilterCombo_->addItem("Somente Twitch", "twitch");
+  chatFilterCombo_->addItem("Somente YouTube", "youtube");
+  chatFilterCombo_->addItem("Somente Kick", "kick");
+  chatFilterCombo_->addItem("Somente Pix / Alertas", "pix");
+  connect(chatFilterCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+          &MultistreamDock::OnChatFilterChanged);
+
+  coeConnLabel_ = new QLabel(
+      studioClient_->AlertToken().isEmpty() ? "Cole seu Token COE" : "Aguardando...", page);
+  coeConnLabel_->setStyleSheet("color: #94a3b8; font-size: 10px;");
+
+  filterRow->addWidget(chatFilterCombo_, 1);
+  filterRow->addWidget(coeConnLabel_);
+  root->addLayout(filterRow);
+
+  chatView_ = new QTextBrowser(page);
+  chatView_->setOpenExternalLinks(false);
+  chatView_->setStyleSheet(
+      "QTextBrowser { background: rgba(15, 23, 42, 0.85); border: 1px solid #334155; border-radius: 8px; padding: 6px; color: #e2e8f0; font-size: 11px; }");
+  chatView_->setHtml(
+      "<div style='color:#64748b; padding:12px;'>Conecte seu Token do COE acima para ver o chat de cada plataforma ou o Multichat unificado em tempo real.</div>");
+  root->addWidget(chatView_, 1);
+
+  return page;
+}
+
+QWidget *MultistreamDock::BuildStatsTab() {
+  auto *page = new QWidget(this);
+  auto *root = new QVBoxLayout(page);
+  root->setContentsMargins(4, 6, 4, 4);
+  root->setSpacing(8);
+
+  // Card de Audiência Consolidada
+  auto *audCard = new QFrame(page);
+  audCard->setStyleSheet(
+      "QFrame { background: rgba(108, 109, 245, 0.12); border: 1px solid #4f46e5; border-radius: 8px; }");
+  auto *al = new QVBoxLayout(audCard);
+  al->setContentsMargins(10, 10, 10, 10);
+  al->setSpacing(4);
+
+  auto *audTitle = new QLabel("AUDIÊNCIA AO VIVO (TOTAL)", audCard);
+  audTitle->setStyleSheet(
+      "border: none; background: transparent; color: #a5b4fc; font-size: 10px; font-weight: bold;");
+  viewersTotalLabel_ = new QLabel("0 assistindo", audCard);
+  viewersTotalLabel_->setStyleSheet(
+      "border: none; background: transparent; color: #f8fafc; font-size: 20px; font-weight: bold;");
+  viewersBreakdownLabel_ = new QLabel("Twitch: 0  •  YouTube: 0  •  Kick: 0", audCard);
+  viewersBreakdownLabel_->setStyleSheet(
+      "border: none; background: transparent; color: #cbd5e1; font-size: 11px;");
+
+  al->addWidget(audTitle);
+  al->addWidget(viewersTotalLabel_);
+  al->addWidget(viewersBreakdownLabel_);
+  root->addWidget(audCard);
+
+  // Card de Estatísticas Nativas do OBS
+  auto *obsCard = new QFrame(page);
+  obsCard->setStyleSheet(
+      "QFrame { background: rgba(30, 41, 59, 0.55); border: 1px solid #334155; border-radius: 8px; }");
+  auto *grid = new QGridLayout(obsCard);
+  grid->setContentsMargins(10, 10, 10, 10);
+  grid->setSpacing(6);
+
+  obsFpsLabel_ = new QLabel("FPS: --", obsCard);
+  obsFpsLabel_->setStyleSheet("border: none; background: transparent; color: #34d399; font-weight: bold;");
+  obsSkippedLabel_ = new QLabel("Frames perdidos: 0", obsCard);
+  obsSkippedLabel_->setStyleSheet("border: none; background: transparent; color: #cbd5e1;");
+  obsLiveTimeLabel_ = new QLabel("Transmissão OBS: Offline", obsCard);
+  obsLiveTimeLabel_->setStyleSheet("border: none; background: transparent; color: #94a3b8;");
+
+  grid->addWidget(obsFpsLabel_, 0, 0);
+  grid->addWidget(obsSkippedLabel_, 0, 1);
+  grid->addWidget(obsLiveTimeLabel_, 1, 0, 1, 2);
+  root->addWidget(obsCard);
+
+  // Card de Bitrate por Destino Multistream
+  auto *outCard = new QFrame(page);
+  outCard->setStyleSheet(
+      "QFrame { background: rgba(30, 41, 59, 0.55); border: 1px solid #334155; border-radius: 8px; }");
+  auto *ol = new QVBoxLayout(outCard);
+  ol->setContentsMargins(10, 10, 10, 10);
+  auto *ot = new QLabel("<b>Saídas Multistream (Tempo Real)</b>", outCard);
+  ot->setStyleSheet("border: none; background: transparent; font-size: 11px;");
+  outputsStatsLabel_ = new QLabel("Nenhuma saída ativa.", outCard);
+  outputsStatsLabel_->setWordWrap(true);
+  outputsStatsLabel_->setStyleSheet("border: none; background: transparent; color: #cbd5e1; font-size: 11px;");
+  ol->addWidget(ot);
+  ol->addWidget(outputsStatsLabel_);
+  root->addWidget(outCard);
+
+  root->addStretch(1);
+  return page;
+}
+
+void MultistreamDock::RefreshFromManager() {
+  RebuildCards();
+  UpdateStatsView();
+}
+
+void MultistreamDock::RefreshScenesFromObs() {
+  if (scenesPanel_) scenesPanel_->RefreshScenesAndSources();
+}
+
+void MultistreamDock::OnAddTargetClicked() {
+  TargetEditorDialog dlg(nullptr, this);
+  if (dlg.exec() == QDialog::Accepted) {
+    MultistreamManager::Instance().UpsertTarget(dlg.BuildTarget());
+  }
+}
+
+void MultistreamDock::OnStartAllClicked() {
+  MultistreamManager::Instance().StartAllEnabledTargets();
+}
+
+void MultistreamDock::OnStopAllClicked() {
+  MultistreamManager::Instance().StopAllTargets();
+}
+
+void MultistreamDock::OnApplyMetaClicked() {
+  const QString title = metaTitleEdit_->text().trimmed();
+  const QString category = metaCategoryEdit_->text().trimmed();
+  const QString platform = metaPlatformCombo_->currentData().toString();
+  if (title.isEmpty()) {
+    metaStatusLabel_->setText("Digite um título para a live.");
+    metaStatusLabel_->setStyleSheet("color: #f59e0b; font-size: 10px;");
+    return;
+  }
+  metaStatusLabel_->setText("Aplicando...");
+  studioClient_->ApplyStreamMeta(platform, title, category);
+}
+
+void MultistreamDock::OnConnectCoeClicked() {
+  studioClient_->SaveConfig(coeUrlEdit_->text(), coeTokenEdit_->text());
+  if (scenesPanel_) {
+    scenesPanel_->SetCoeOverlayConfig(studioClient_->BaseUrl(), studioClient_->AlertToken());
+  }
+  studioClient_->ConnectStream();
+}
+
+void MultistreamDock::OnChatFilterChanged(int) {
+  RenderChatMessages();
+}
+
+void MultistreamDock::RenderChatMessages() {
+  const QString filter = chatFilterCombo_->currentData().toString();
+  QString html;
+  for (const auto &m : chatMessages_) {
+    if (filter != "all" && m.platform != filter) continue;
+    const QString bg = m.isHighlight ? "background: rgba(16,185,129,0.16); padding: 4px 6px; border-radius: 5px;" : "";
+    const QString badgeColor = PlatformBadgeColor(m.platform);
+    const QString shortTag = PlatformShortLabel(m.platform);
+    html += QString(
+                "<div style='margin-bottom:5px; %1'>"
+                "<span style='color:#64748b; font-size:9px;'>%2</span> "
+                "<span style='background:%3; color:#05070e; font-weight:bold; font-size:9px; padding:1px 4px; border-radius:3px;'>%4</span> "
+                "<b style='color:%5;'>%6:</b> %7"
+                "</div>")
+                .arg(bg, m.timestamp, badgeColor, shortTag,
+                     m.color.isEmpty() ? "#e2e8f0" : m.color,
+                     m.author.toHtmlEscaped(), m.message.toHtmlEscaped());
+  }
+  if (html.isEmpty()) {
+    html = "<div style='color:#64748b; padding:12px;'>Nenhuma mensagem neste filtro ainda.</div>";
+  }
+  chatView_->setHtml(html);
+  chatView_->moveCursor(QTextCursor::End);
+}
+
+void MultistreamDock::UpdateStatsView() {
+  viewersTotalLabel_->setText(QString("%1 assistindo").arg(lastViewers_.total));
+  viewersBreakdownLabel_->setText(QString("Twitch: %1  •  YouTube: %2  •  Kick: %3")
+                                      .arg(lastViewers_.twitch)
+                                      .arg(lastViewers_.youtube)
+                                      .arg(lastViewers_.kick));
+
+  const double fps = obs_get_active_fps();
+  const uint32_t lagged = obs_get_lagged_frames();
+  obsFpsLabel_->setText(QString("FPS: %1").arg(fps, 0, 'f', 1));
+  obsSkippedLabel_->setText(QString("Lag render: %1 frames").arg(lagged));
+
+  const bool streaming = obs_frontend_streaming_active();
+  obsLiveTimeLabel_->setText(streaming ? "Transmissão Principal OBS: ● AO VIVO"
+                                       : "Transmissão Principal OBS: Offline");
+  obsLiveTimeLabel_->setStyleSheet(
+      streaming ? "border: none; background: transparent; color: #34d399; font-weight: bold;"
+                : "border: none; background: transparent; color: #94a3b8;");
+
+  const auto statuses = MultistreamManager::Instance().GetStatuses();
+  QString outLines;
+  for (const auto &s : statuses) {
+    outLines += QString("• <b>%1</b>: %2<br/>")
+                    .arg(QString::fromStdString(s.name).toHtmlEscaped(),
+                         s.active ? QString("<span style='color:#34d399;'>AO VIVO (%1 kbps, %2 drop)</span>")
+                                        .arg(s.bitrateKbps)
+                                        .arg(s.droppedFrames)
+                                  : QString("<span style='color:#64748b;'>Offline</span>"));
+  }
+  outputsStatsLabel_->setText(outLines.isEmpty() ? "Nenhuma plataforma configurada." : outLines);
 }
 
 void MultistreamDock::OnCheckUpdatesClicked() {
@@ -440,46 +794,17 @@ void MultistreamDock::OnInstallUpdateClicked() {
   updater_->DownloadAndInstall(pendingUpdateUrl_, pendingUpdateVersion_);
 }
 
-void MultistreamDock::RefreshFromManager() {
-  RebuildCards();
-}
-
-void MultistreamDock::OnAddTargetClicked() {
-  TargetEditorDialog dlg(nullptr, this);
-  if (dlg.exec() == QDialog::Accepted) {
-    MultistreamManager::Instance().UpsertTarget(dlg.BuildTarget());
-  }
-}
-
-void MultistreamDock::OnStartAllClicked() {
-  MultistreamManager::Instance().StartAllEnabledTargets();
-}
-
-void MultistreamDock::OnStopAllClicked() {
-  MultistreamManager::Instance().StopAllTargets();
-}
-
 void MultistreamDock::OnPollLiveStats() {
-  const auto statuses = MultistreamManager::Instance().GetStatuses();
-  bool anyActive = false;
-  for (const auto &s : statuses) {
-    if (s.active || s.reconnecting) {
-      anyActive = true;
-      break;
-    }
-  }
-  if (anyActive) {
+  UpdateStatsView();
+  if (MultistreamManager::Instance().HasActiveOutputs()) {
     RebuildCards();
   }
 }
 
 void MultistreamDock::RebuildCards() {
-  // Limpa cards antigos com segurança
   while (cardsLayout_->count() > 0) {
     QLayoutItem *item = cardsLayout_->takeAt(0);
-    if (item->widget()) {
-      item->widget()->deleteLater();
-    }
+    if (item->widget()) item->widget()->deleteLater();
     delete item;
   }
 
@@ -504,7 +829,7 @@ void MultistreamDock::RebuildCards() {
     empty->setWordWrap(true);
     empty->setAlignment(Qt::AlignCenter);
     empty->setStyleSheet(
-        "color: #94a3b8; font-size: 11px; padding: 18px 8px; border: 1px dashed #334155; border-radius: 8px;");
+        "color: #94a3b8; font-size: 11px; padding: 14px 8px; border: 1px dashed #334155; border-radius: 8px;");
     cardsLayout_->addWidget(empty);
     cardsLayout_->addStretch(1);
     return;
@@ -523,10 +848,9 @@ void MultistreamDock::RebuildCards() {
                : "QFrame { background: rgba(30, 41, 59, 0.55); border: 1px solid #334155; border-radius: 8px; }");
 
     auto *cl = new QVBoxLayout(card);
-    cl->setContentsMargins(8, 8, 8, 8);
+    cl->setContentsMargins(8, 7, 8, 7);
     cl->setSpacing(5);
 
-    // Linha 1: Nome + status badge
     auto *topRow = new QHBoxLayout();
     auto *nameLbl = new QLabel(
         QString("<span style='color:%1;'>●</span> <b>%2</b>")
@@ -547,7 +871,6 @@ void MultistreamDock::RebuildCards() {
     topRow->addWidget(badge);
     cl->addLayout(topRow);
 
-    // Linha 2: Resumo técnico
     auto *meta = new QLabel(
         QString("%1x%2 @ %3fps • %4 kbps • %5 • Faixa %6%7")
             .arg(t.width)
@@ -561,7 +884,6 @@ void MultistreamDock::RebuildCards() {
     meta->setStyleSheet("border: none; background: transparent; color: #94a3b8; font-size: 10px;");
     cl->addWidget(meta);
 
-    // Linha 3: Botões (Iniciar/Parar, Editar, Remover)
     auto *btnRow = new QHBoxLayout();
     btnRow->setSpacing(5);
 

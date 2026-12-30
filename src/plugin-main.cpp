@@ -5,6 +5,7 @@
 #include <QMetaObject>
 #include <QPointer>
 
+#include "coe-audio-panel.hpp"
 #include "multistream-dock.hpp"
 #include "multistream-manager.hpp"
 
@@ -18,10 +19,12 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-coe-multistream", "en-US")
 namespace {
 
 constexpr const char *kDockId = "coe_multistream_dock";
-constexpr const char *kPluginVersion = "1.2.1";
+constexpr const char *kAudioDockId = "coe_audio_dock";
+constexpr const char *kPluginVersion = "1.3.0";
 
 obs_websocket_vendor g_vendor = nullptr;
 QPointer<coe::MultistreamDock> g_dock;
+QPointer<coe::CoeAudioPanel> g_audioDock;
 
 inline std::string SafeStr(const char *ptr) {
   return ptr ? std::string(ptr) : std::string();
@@ -33,6 +36,11 @@ void on_frontend_event(enum obs_frontend_event event, void *) {
   } else if (event == OBS_FRONTEND_EVENT_STREAMING_STOPPING ||
              event == OBS_FRONTEND_EVENT_STREAMING_STOPPED) {
     coe::MultistreamManager::Instance().OnMainStreamStopping();
+  } else if (event == OBS_FRONTEND_EVENT_SCENE_CHANGED ||
+             event == OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED) {
+    if (g_dock) {
+      QMetaObject::invokeMethod(g_dock, "RefreshScenesFromObs", Qt::QueuedConnection);
+    }
   } else if (event == OBS_FRONTEND_EVENT_EXIT) {
     coe::MultistreamManager::Instance().SetOnChangedCallback(nullptr);
     coe::MultistreamManager::Instance().Shutdown();
@@ -123,13 +131,13 @@ void handle_get_status(obs_data_t *, obs_data_t *response_data, void *) {
 bool obs_module_load(void) {
   coe::MultistreamManager::Instance().Initialize();
   obs_frontend_add_event_callback(on_frontend_event, nullptr);
-  blog(LOG_INFO, "[coe-multistream] Plugin COE Streamers Multistream v%s carregado.",
+  blog(LOG_INFO, "[coe-multistream] Plugin COE Streamers Studio & Multistream v%s carregado.",
        kPluginVersion);
   return true;
 }
 
 void obs_module_post_load(void) {
-  // 1. Cria o Dock visual nativo dentro do OBS (Menu Painéis -> COE Multistream)
+  // 1. Dock principal (5 abas: Live, Chat/Multichat, Stats, Áudio, Cenas)
   auto *dock = new coe::MultistreamDock(QString::fromLatin1(kPluginVersion), nullptr);
   g_dock = dock;
   if (obs_frontend_add_dock_by_id(kDockId, "COE Multistream", dock)) {
@@ -138,14 +146,23 @@ void obs_module_post_load(void) {
         QMetaObject::invokeMethod(g_dock, "RefreshFromManager", Qt::QueuedConnection);
       }
     });
-    blog(LOG_INFO, "[coe-multistream] Dock visual 'COE Multistream' registrado no OBS.");
+    blog(LOG_INFO, "[coe-multistream] Dock principal 'COE Multistream' registrado no OBS.");
   } else {
     delete dock;
     g_dock = nullptr;
-    blog(LOG_WARNING, "[coe-multistream] Falha ao registrar dock visual no OBS.");
   }
 
-  // 2. Registra Vendor obs-websocket para controle remoto pelo painel web COE Streamers
+  // 2. Dock destacável independente "COE Audio" (estilo mtzAudio embutido no OBS)
+  auto *audioDock = new coe::CoeAudioPanel(nullptr);
+  g_audioDock = audioDock;
+  if (obs_frontend_add_dock_by_id(kAudioDockId, "COE Audio", audioDock)) {
+    blog(LOG_INFO, "[coe-multistream] Dock destacável 'COE Audio' registrado no OBS.");
+  } else {
+    delete audioDock;
+    g_audioDock = nullptr;
+  }
+
+  // 3. Vendor obs-websocket
   g_vendor = obs_websocket_register_vendor("coe-multistream");
   if (!g_vendor) {
     blog(LOG_WARNING, "[coe-multistream] obs-websocket não encontrado; controle remoto desativado.");
@@ -165,6 +182,10 @@ void obs_module_unload(void) {
   if (g_dock) {
     obs_frontend_remove_dock(kDockId);
     g_dock = nullptr;
+  }
+  if (g_audioDock) {
+    obs_frontend_remove_dock(kAudioDockId);
+    g_audioDock = nullptr;
   }
   g_vendor = nullptr;
   coe::MultistreamManager::Instance().Shutdown();
