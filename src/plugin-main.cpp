@@ -20,7 +20,7 @@ namespace {
 
 constexpr const char *kDockId = "coe_multistream_dock";
 constexpr const char *kAudioDockId = "coe_audio_dock";
-constexpr const char *kPluginVersion = "1.3.0";
+constexpr const char *kPluginVersion = "1.3.1";
 
 obs_websocket_vendor g_vendor = nullptr;
 QPointer<coe::MultistreamDock> g_dock;

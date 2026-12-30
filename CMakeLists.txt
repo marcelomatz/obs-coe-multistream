@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(obs-coe-multistream VERSION 1.3.0 LANGUAGES CXX)
+project(obs-coe-multistream VERSION 1.3.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,6 +57,10 @@ else()
     Qt6::Widgets
     Qt6::Network
   )
+endif()
+
+if(WIN32)
+  target_link_libraries(obs-coe-multistream PRIVATE winhttp)
 endif()
 
 if(MSVC)

@@ -1,13 +1,11 @@
 #pragma once
 
-#include <QNetworkAccessManager>
 #include <QObject>
-#include <QPointer>
 #include <QString>
 #include <QUrl>
 
-class QFile;
-class QNetworkReply;
+#include <atomic>
+#include <thread>
 
 namespace coe {
 
@@ -19,13 +17,13 @@ struct SemVer {
 };
 
 /**
- * Auto-updater assíncrono via Qt6::Network para GitHub Releases.
+ * Auto-updater assíncrono usando WinHTTP nativo do Windows (TLS 1.2/1.3 via SChannel),
+ * eliminando qualquer dependência de OpenSSL ou plugins TLS do Qt6 no OBS Studio.
  *
  * Garantias de segurança C++:
- * - Allowlist estrita de domínios HTTPS (somente github.com/marcelomatz/obs-coe-multistream
- *   e CDN oficial de assets do GitHub).
- * - Nunca bloqueia a thread UI do OBS e nunca interrompe live ativa.
- * - QPointer + deleteLater() garantem zero leaks/crashes caso o OBS feche no meio do download.
+ * - Allowlist estrita de domínios HTTPS (github.com/marcelomatz/obs-coe-multistream + CDN GitHub).
+ * - RAII em todos os handles WinHTTP (zero leaks).
+ * - Nunca bloqueia a thread UI do OBS; resultados entregues via Qt::QueuedConnection + QPointer.
  */
 class PluginUpdater : public QObject {
   Q_OBJECT
@@ -54,15 +52,14 @@ signals:
   void InstallerLaunched(const QString &targetVersion);
 
 private:
-  void CleanupDownload();
+  void JoinWorker(std::thread &t);
 
   QString currentVersion_;
-  QNetworkAccessManager *nam_ = nullptr;
-  QPointer<QNetworkReply> checkReply_;
-  QPointer<QNetworkReply> downloadReply_;
-  QFile *downloadFile_ = nullptr;
-  QString downloadPath_;
-  QString pendingVersion_;
+  std::atomic<bool> cancelled_{false};
+  std::atomic<bool> checking_{false};
+  std::atomic<bool> downloading_{false};
+  std::thread checkThread_;
+  std::thread downloadThread_;
 };
 
 } // namespace coe
