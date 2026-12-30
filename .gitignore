@@ -1,0 +1,11 @@
+build/
+dist/
+obs-sdk/
+*.zip
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+.vs/
+CMakeUserPresets.json

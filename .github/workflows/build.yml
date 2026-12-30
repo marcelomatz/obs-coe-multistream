@@ -1,0 +1,133 @@
+name: Build & Release Windows Plugin (.dll + 1-Click Setup.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-2022
+    env:
+      OBS_VERSION: "30.2.3"
+      PLUGIN_VERSION: "1.0.0"
+
+    steps:
+      - name: Checkout plugin repo
+        uses: actions/checkout@v4
+
+      - name: Download OBS Studio ${{ env.OBS_VERSION }} official runtime + headers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path obs-sdk/runtime, obs-sdk/src, obs-sdk/lib, obs-sdk/gen | Out-Null
+
+          # 1. Runtime oficial do OBS Studio Windows x64 (para gerar obs.lib e obs-frontend-api.lib 100% ABI-compatíveis)
+          $runtimeZip = "obs-sdk/obs-runtime.zip"
+          Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/releases/download/${env:OBS_VERSION}/OBS-Studio-${env:OBS_VERSION}-Windows.zip" -OutFile $runtimeZip
+          Expand-Archive -Path $runtimeZip -DestinationPath obs-sdk/runtime -Force
+
+          # 2. Headers oficiais do mesmo tag do OBS Studio (libobs + obs-frontend-api + obs-websocket-api.h)
+          $srcZip = "obs-sdk/obs-src.zip"
+          Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/archive/refs/tags/${env:OBS_VERSION}.zip" -OutFile $srcZip
+          Expand-Archive -Path $srcZip -DestinationPath obs-sdk/src -Force
+
+          # 3. Gera obsconfig.h compatível com OBS 30.2.3
+          @"
+          #pragma once
+          #define OBS_DATA_PATH "../../data"
+          #define OBS_INSTALL_PREFIX ""
+          #define OBS_PLUGIN_DESTINATION "obs-plugins/64bit"
+          #define OBS_RELATIVE_PREFIX "../../"
+          #define OBS_RELEASE_CANDIDATE 0
+          #define OBS_BETA 0
+          "@ | Set-Content -Encoding UTF8 -Path "obs-sdk/gen/obsconfig.h"
+
+      - name: Generate import libraries (obs.lib & obs-frontend-api.lib) from official OBS DLLs
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+            "$ErrorActionPreference='Stop';" ^
+            "function Make-ImportLib($dllPath, $libOut) {" ^
+            "  $dllName = [System.IO.Path]::GetFileName($dllPath);" ^
+            "  $defOut = [System.IO.Path]::ChangeExtension($libOut, '.def');" ^
+            "  $lines = @('LIBRARY ' + $dllName, 'EXPORTS');" ^
+            "  $dump = & dumpbin /EXPORTS $dllPath;" ^
+            "  foreach ($line in $dump) {" ^
+            "    if ($line -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+([A-Za-z0-9_@?$]+)') {" ^
+            "      $lines += ('  ' + $Matches[1]);" ^
+            "    }" ^
+            "  }" ^
+            "  Set-Content -Encoding ASCII -Path $defOut -Value $lines;" ^
+            "  & lib /NOLOGO /MACHINE:X64 /DEF:$defOut /OUT:$libOut;" ^
+            "  if ($LASTEXITCODE -ne 0) { throw 'lib.exe failed for ' + $dllName }" ^
+            "}" ^
+            "Make-ImportLib 'obs-sdk\runtime\bin\64bit\obs.dll' 'obs-sdk\lib\obs.lib';" ^
+            "Make-ImportLib 'obs-sdk\runtime\bin\64bit\obs-frontend-api.dll' 'obs-sdk\lib\obs-frontend-api.lib';"
+
+      - name: Configure & Compile obs-coe-multistream.dll (MSVC 2022 x64 Release)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $obsRoot = (Resolve-Path "obs-sdk/src/obs-studio-${env:OBS_VERSION}").Path
+          $incDirs = @(
+            "$obsRoot/libobs",
+            "$obsRoot/UI/obs-frontend-api",
+            "$obsRoot/plugins/obs-websocket/lib",
+            (Resolve-Path "obs-sdk/gen").Path
+          ) -join ";"
+
+          $obsLib = (Resolve-Path "obs-sdk/lib/obs.lib").Path
+          $feLib  = (Resolve-Path "obs-sdk/lib/obs-frontend-api.lib").Path
+
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            "-DOBS_SDK_INCLUDE_DIRS=$incDirs" `
+            "-DOBS_LIB_FILE=$obsLib" `
+            "-DOBS_FRONTEND_LIB_FILE=$feLib"
+
+          cmake --build build --config Release
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item build/Release/obs-coe-multistream.dll dist/obs-coe-multistream.dll -Force
+          Get-Item dist/obs-coe-multistream.dll
+
+      - name: Build 1-Click Windows Installer (.exe via Inno Setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $isccPath = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          } else {
+            $isccPath = $iscc.Source
+          }
+          & $isccPath installer/coe-multistream.iss
+          Copy-Item installer/Install-COE-Multistream.ps1 dist/Install-COE-Multistream.ps1 -Force
+          Get-ChildItem dist/
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-coe-multistream-windows-x64
+          path: dist/*
+
+      - name: Publish GitHub Release (latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "v${env:PLUGIN_VERSION}"
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 --clobber
+          } else {
+            gh release create $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 `
+              --title "OBS COE Multistream v${env:PLUGIN_VERSION}" `
+              --notes "Plugin nativo C++17 para OBS Studio 30+ (Windows x64) com instalador 1-clique."
+          }
