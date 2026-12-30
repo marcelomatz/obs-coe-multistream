@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -45,9 +46,8 @@ struct TargetRuntimeStatus {
  * - Zero pointers nus sem dono: todas as referências libobs usam RAII (ObsHandle)
  *   e referências explícitas (obs_encoder_get_ref) quando compartilhando encoders.
  * - Zero deadlocks: mutex_ nunca é mantido durante chamadas bloqueantes do libobs
- *   (obs_output_start / obs_output_stop / obs_output_release).
- * - Shutdown determinístico em obs_module_unload() antes da destruição do libobs
- *   (evita crash-on-exit do OBS em destrutores estáticos).
+ *   (obs_output_start / obs_output_stop / obs_output_release) nem durante callbacks UI.
+ * - Shutdown determinístico em obs_module_unload() antes da destruição do libobs.
  */
 class MultistreamManager {
 public:
@@ -59,12 +59,20 @@ public:
   void Initialize();
   void Shutdown();
 
+  void SetOnChangedCallback(std::function<void()> cb);
+
   void LoadFromDisk();
   void SaveToDisk();
 
+  std::vector<MultistreamTarget> GetTargetsSnapshot();
   size_t SyncTargets(const std::vector<MultistreamTarget> &targets);
+  bool UpsertTarget(MultistreamTarget target);
+  bool RemoveTarget(const std::string &targetId);
+  bool SetTargetEnabled(const std::string &targetId, bool enabled);
+
   bool StartTarget(const std::string &targetId);
   bool StopTarget(const std::string &targetId);
+  void StartAllEnabledTargets();
   void StopAllTargets();
 
   void OnMainStreamStarted();
@@ -89,11 +97,14 @@ private:
     uint64_t lastCheckNs = 0;
   };
 
+  void NotifyChanged();
   static void ReleaseOutputObjects(ActiveOutput &ao) noexcept;
   static std::string ResolveObsVideoEncoderId(const std::string &encoderKey);
 
   std::atomic<bool> shuttingDown_{false};
   std::mutex mutex_;
+  std::mutex callbackMutex_;
+  std::function<void()> onChanged_;
   std::vector<MultistreamTarget> targets_;
   std::vector<ActiveOutput> activeOutputs_;
 };

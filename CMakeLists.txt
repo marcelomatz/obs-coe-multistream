@@ -1,14 +1,19 @@
 cmake_minimum_required(VERSION 3.24)
-project(obs-coe-multistream VERSION 1.0.0 LANGUAGES CXX)
+project(obs-coe-multistream VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 add_library(obs-coe-multistream MODULE
   src/plugin-main.cpp
   src/multistream-manager.hpp
   src/multistream-manager.cpp
+  src/multistream-dock.hpp
+  src/multistream-dock.cpp
 )
 
 set_target_properties(obs-coe-multistream PROPERTIES
@@ -17,7 +22,6 @@ set_target_properties(obs-coe-multistream PROPERTIES
 )
 
 if(DEFINED OBS_SDK_INCLUDE_DIRS AND DEFINED OBS_LIB_FILE AND DEFINED OBS_FRONTEND_LIB_FILE)
-  # Modo CI rápido: headers oficiais do OBS Studio + import libs (.lib) geradas da release oficial
   target_include_directories(obs-coe-multistream PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${OBS_SDK_INCLUDE_DIRS}
@@ -25,9 +29,11 @@ if(DEFINED OBS_SDK_INCLUDE_DIRS AND DEFINED OBS_LIB_FILE AND DEFINED OBS_FRONTEN
   target_link_libraries(obs-coe-multistream PRIVATE
     "${OBS_LIB_FILE}"
     "${OBS_FRONTEND_LIB_FILE}"
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
   )
 else()
-  # Modo SDK completo (obs-plugintemplate / CMake find_package)
   find_package(libobs REQUIRED)
   find_package(obs-frontend-api REQUIRED)
   target_include_directories(obs-coe-multistream PRIVATE
@@ -37,6 +43,9 @@ else()
   target_link_libraries(obs-coe-multistream PRIVATE
     OBS::libobs
     OBS::obs-frontend-api
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
   )
 endif()
 

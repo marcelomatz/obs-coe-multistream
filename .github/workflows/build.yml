@@ -14,11 +14,19 @@ jobs:
     runs-on: windows-2022
     env:
       OBS_VERSION: "30.2.3"
-      PLUGIN_VERSION: "1.0.0"
+      PLUGIN_VERSION: "1.1.0"
 
     steps:
       - name: Checkout plugin repo
         uses: actions/checkout@v4
+
+      - name: Install Qt 6.8.3 (MSVC 2022 x64 — ABI compatible with OBS 30-33+)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: "windows"
+          target: "desktop"
+          arch: "win64_msvc2022_64"
 
       - name: Download OBS Studio ${{ env.OBS_VERSION }} official runtime + headers
         shell: pwsh
@@ -26,20 +34,16 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path obs-sdk/runtime, obs-sdk/src, obs-sdk/lib, obs-sdk/gen | Out-Null
 
-          # 1. Runtime oficial do OBS Studio Windows x64 (para gerar obs.lib e obs-frontend-api.lib 100% ABI-compatíveis)
           $runtimeZip = "obs-sdk/obs-runtime.zip"
           Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/releases/download/${env:OBS_VERSION}/OBS-Studio-${env:OBS_VERSION}-Windows.zip" -OutFile $runtimeZip
           Expand-Archive -Path $runtimeZip -DestinationPath obs-sdk/runtime -Force
 
-          # 2. Headers oficiais do mesmo tag do OBS Studio (libobs + obs-frontend-api + obs-websocket-api.h)
           $srcZip = "obs-sdk/obs-src.zip"
           Invoke-WebRequest -Uri "https://github.com/obsproject/obs-studio/archive/refs/tags/${env:OBS_VERSION}.zip" -OutFile $srcZip
           Expand-Archive -Path $srcZip -DestinationPath obs-sdk/src -Force
 
-          # 2.5. Baixa obs-websocket-api.h oficial (obs-websocket é submodule no tag do obs-studio)
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/obsproject/obs-websocket/master/lib/obs-websocket-api.h" -OutFile "obs-sdk/gen/obs-websocket-api.h"
 
-          # 3. Gera obsconfig.h compatível com OBS 30.2.3
           @"
           #pragma once
           #define OBS_DATA_PATH "../../data"
@@ -56,7 +60,7 @@ jobs:
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-import-libs.ps1
 
-      - name: Configure & Compile obs-coe-multistream.dll (MSVC 2022 x64 Release)
+      - name: Configure & Compile obs-coe-multistream.dll (MSVC 2022 x64 Release + Qt6 Dock)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -72,9 +76,11 @@ jobs:
           $feLib  = (Resolve-Path "obs-sdk/lib/obs-frontend-api.lib").Path
 
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_PREFIX_PATH=${env:Qt6_DIR}" `
             "-DOBS_SDK_INCLUDE_DIRS=$incDirs" `
             "-DOBS_LIB_FILE=$obsLib" `
             "-DOBS_FRONTEND_LIB_FILE=$feLib"
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed." }
 
           cmake --build build --config Release
           if ($LASTEXITCODE -ne 0) { throw "CMake build failed." }
@@ -100,10 +106,10 @@ jobs:
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: obs-coe-multistream-windows-x64
+          name: obs-coe-multistream-windows-x64-v${{ env.PLUGIN_VERSION }}
           path: dist/*
 
-      - name: Publish GitHub Release (latest)
+      - name: Publish GitHub Release (v${{ env.PLUGIN_VERSION }})
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: pwsh
@@ -115,6 +121,6 @@ jobs:
             gh release upload $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 --clobber
           } else {
             gh release create $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 `
-              --title "OBS COE Multistream v${env:PLUGIN_VERSION}" `
-              --notes "Plugin nativo C++17 para OBS Studio 30+ (Windows x64) com instalador 1-clique."
+              --title "OBS COE Multistream v${env:PLUGIN_VERSION} (Painel Dock Visual no OBS)" `
+              --notes "Plugin nativo C++17 + Qt6 Dock visual 'COE Multistream' dentro do OBS Studio (Menu Paineis -> COE Multistream), com sincronizacao bidirecional com o painel COE Streamers."
           }

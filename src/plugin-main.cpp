@@ -2,6 +2,10 @@
 #include <obs-frontend-api.h>
 #include <obs-websocket-api.h>
 
+#include <QMetaObject>
+#include <QPointer>
+
+#include "multistream-dock.hpp"
 #include "multistream-manager.hpp"
 
 #include <algorithm>
@@ -13,7 +17,11 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-coe-multistream", "en-US")
 
 namespace {
 
+constexpr const char *kDockId = "coe_multistream_dock";
+constexpr const char *kPluginVersion = "1.1.0";
+
 obs_websocket_vendor g_vendor = nullptr;
+QPointer<coe::MultistreamDock> g_dock;
 
 inline std::string SafeStr(const char *ptr) {
   return ptr ? std::string(ptr) : std::string();
@@ -26,6 +34,7 @@ void on_frontend_event(enum obs_frontend_event event, void *) {
              event == OBS_FRONTEND_EVENT_STREAMING_STOPPED) {
     coe::MultistreamManager::Instance().OnMainStreamStopping();
   } else if (event == OBS_FRONTEND_EVENT_EXIT) {
+    coe::MultistreamManager::Instance().SetOnChangedCallback(nullptr);
     coe::MultistreamManager::Instance().Shutdown();
   }
 }
@@ -104,7 +113,7 @@ void handle_get_status(obs_data_t *, obs_data_t *response_data, void *) {
     obs_data_array_push_back(arr, item);
     obs_data_release(item);
   }
-  obs_data_set_string(response_data, "version", "1.0.0");
+  obs_data_set_string(response_data, "version", kPluginVersion);
   obs_data_set_array(response_data, "targets", arr);
   obs_data_array_release(arr);
 }
@@ -114,11 +123,29 @@ void handle_get_status(obs_data_t *, obs_data_t *response_data, void *) {
 bool obs_module_load(void) {
   coe::MultistreamManager::Instance().Initialize();
   obs_frontend_add_event_callback(on_frontend_event, nullptr);
-  blog(LOG_INFO, "[coe-multistream] Plugin COE Streamers Multistream v1.0.0 carregado.");
+  blog(LOG_INFO, "[coe-multistream] Plugin COE Streamers Multistream v%s carregado.",
+       kPluginVersion);
   return true;
 }
 
 void obs_module_post_load(void) {
+  // 1. Cria o Dock visual nativo dentro do OBS (Menu Painéis -> COE Multistream)
+  auto *dock = new coe::MultistreamDock(nullptr);
+  g_dock = dock;
+  if (obs_frontend_add_dock_by_id(kDockId, "COE Multistream", dock)) {
+    coe::MultistreamManager::Instance().SetOnChangedCallback([]() {
+      if (g_dock) {
+        QMetaObject::invokeMethod(g_dock, "RefreshFromManager", Qt::QueuedConnection);
+      }
+    });
+    blog(LOG_INFO, "[coe-multistream] Dock visual 'COE Multistream' registrado no OBS.");
+  } else {
+    delete dock;
+    g_dock = nullptr;
+    blog(LOG_WARNING, "[coe-multistream] Falha ao registrar dock visual no OBS.");
+  }
+
+  // 2. Registra Vendor obs-websocket para controle remoto pelo painel web COE Streamers
   g_vendor = obs_websocket_register_vendor("coe-multistream");
   if (!g_vendor) {
     blog(LOG_WARNING, "[coe-multistream] obs-websocket não encontrado; controle remoto desativado.");
@@ -133,7 +160,12 @@ void obs_module_post_load(void) {
 }
 
 void obs_module_unload(void) {
+  coe::MultistreamManager::Instance().SetOnChangedCallback(nullptr);
   obs_frontend_remove_event_callback(on_frontend_event, nullptr);
+  if (g_dock) {
+    obs_frontend_remove_dock(kDockId);
+    g_dock = nullptr;
+  }
   g_vendor = nullptr;
   coe::MultistreamManager::Instance().Shutdown();
 }

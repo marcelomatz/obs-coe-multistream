@@ -16,7 +16,6 @@ inline std::string SafeStr(const char *ptr) {
   return ptr ? std::string(ptr) : std::string();
 }
 
-// RAII wrapper genérico para ponteiros do libobs (garante zero memory leaks em qualquer retorno antecipado)
 template <typename T, void (*ReleaseFn)(T *)>
 class ObsHandle {
 public:
@@ -87,9 +86,27 @@ void MultistreamManager::Initialize() {
 
 void MultistreamManager::Shutdown() {
   shuttingDown_.store(true, std::memory_order_release);
+  SetOnChangedCallback(nullptr);
   StopAllTargets();
   std::lock_guard<std::mutex> lock(mutex_);
   targets_.clear();
+}
+
+void MultistreamManager::SetOnChangedCallback(std::function<void()> cb) {
+  std::lock_guard<std::mutex> lock(callbackMutex_);
+  onChanged_ = std::move(cb);
+}
+
+void MultistreamManager::NotifyChanged() {
+  if (shuttingDown_.load(std::memory_order_acquire)) return;
+  std::function<void()> cbCopy;
+  {
+    std::lock_guard<std::mutex> lock(callbackMutex_);
+    cbCopy = onChanged_;
+  }
+  if (cbCopy) {
+    cbCopy();
+  }
 }
 
 bool MultistreamManager::IsValidRtmpUrl(const std::string &url) {
@@ -97,14 +114,13 @@ bool MultistreamManager::IsValidRtmpUrl(const std::string &url) {
 }
 
 MultistreamTarget MultistreamManager::SanitizeTarget(MultistreamTarget t) {
-  // Garante dimensões pares válidas para encoders H.264/HEVC (NVENC/AMF/QSV/x264)
   t.width = std::clamp(t.width > 0 ? t.width : 1920, 320, 3840) & ~1;
   t.height = std::clamp(t.height > 0 ? t.height : 1080, 240, 3840) & ~1;
   t.fps = std::clamp(t.fps > 0 ? t.fps : 60, 15, 120);
   t.bitrateKbps = std::clamp(t.bitrateKbps > 0 ? t.bitrateKbps : 6000, 300, 50000);
   t.audioTrack = std::clamp(t.audioTrack > 0 ? t.audioTrack : 1, 1, 6);
   if (t.encoder.empty()) t.encoder = "inherit";
-  if (t.orientation != "vertical") t.orientation = "landscape";
+  t.orientation = (t.height > t.width) ? "vertical" : "landscape";
   if (t.name.empty()) t.name = t.platform.empty() ? "Destino RTMP" : t.platform;
   return t;
 }
@@ -119,7 +135,6 @@ std::string MultistreamManager::ResolveObsVideoEncoderId(const std::string &enco
 }
 
 void MultistreamManager::ReleaseOutputObjects(ActiveOutput &ao) noexcept {
-  // Ordem estrita de liberação libobs: parar output -> liberar output -> encoders -> service
   if (ao.output) {
     if (obs_output_active(ao.output)) {
       obs_output_stop(ao.output);
@@ -182,8 +197,10 @@ void MultistreamManager::LoadFromDisk() {
     }
   }
 
-  std::lock_guard<std::mutex> lock(mutex_);
-  targets_ = std::move(loaded);
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    targets_ = std::move(loaded);
+  }
   blog(LOG_INFO, "[coe-multistream] %zu destino(s) carregado(s) do disco.", targets_.size());
 }
 
@@ -195,11 +212,7 @@ void MultistreamManager::SaveToDisk() {
   BfreeDeleter path(obs_module_config_path("targets.json"));
   if (!path.ptr) return;
 
-  std::vector<MultistreamTarget> snapshot;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    snapshot = targets_;
-  }
+  std::vector<MultistreamTarget> snapshot = GetTargetsSnapshot();
 
   ObsDataPtr root(obs_data_create());
   ObsDataArrayPtr arr(obs_data_array_create());
@@ -230,6 +243,11 @@ void MultistreamManager::SaveToDisk() {
   obs_data_save_json_safe(root.get(), path.ptr, "tmp", "bak");
 }
 
+std::vector<MultistreamTarget> MultistreamManager::GetTargetsSnapshot() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return targets_;
+}
+
 size_t MultistreamManager::SyncTargets(const std::vector<MultistreamTarget> &targets) {
   if (shuttingDown_.load(std::memory_order_acquire)) return 0;
 
@@ -251,8 +269,75 @@ size_t MultistreamManager::SyncTargets(const std::vector<MultistreamTarget> &tar
   }
 
   SaveToDisk();
+  NotifyChanged();
   blog(LOG_INFO, "[coe-multistream] %zu destino(s) sincronizado(s) via COE Streamers.", count);
   return count;
+}
+
+bool MultistreamManager::UpsertTarget(MultistreamTarget target) {
+  if (shuttingDown_.load(std::memory_order_acquire)) return false;
+  if (target.id.empty() || !IsValidRtmpUrl(target.rtmpUrl)) return false;
+
+  target = SanitizeTarget(std::move(target));
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = std::find_if(targets_.begin(), targets_.end(),
+                           [&](const MultistreamTarget &t) { return t.id == target.id; });
+    if (it != targets_.end()) {
+      *it = std::move(target);
+    } else {
+      if (targets_.size() >= kMaxTargets) return false;
+      targets_.push_back(std::move(target));
+    }
+  }
+
+  SaveToDisk();
+  NotifyChanged();
+  return true;
+}
+
+bool MultistreamManager::RemoveTarget(const std::string &targetId) {
+  if (targetId.empty()) return false;
+
+  StopTarget(targetId);
+  bool removed = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto it = std::remove_if(targets_.begin(), targets_.end(),
+                             [&](const MultistreamTarget &t) { return t.id == targetId; });
+    if (it != targets_.end()) {
+      targets_.erase(it, targets_.end());
+      removed = true;
+    }
+  }
+
+  if (removed) {
+    SaveToDisk();
+    NotifyChanged();
+  }
+  return removed;
+}
+
+bool MultistreamManager::SetTargetEnabled(const std::string &targetId, bool enabled) {
+  if (targetId.empty()) return false;
+
+  bool found = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto &t : targets_) {
+      if (t.id == targetId) {
+        t.enabled = enabled;
+        found = true;
+        break;
+      }
+    }
+  }
+  if (found) {
+    if (!enabled) StopTarget(targetId);
+    SaveToDisk();
+    NotifyChanged();
+  }
+  return found;
 }
 
 bool MultistreamManager::StartTarget(const std::string &targetId) {
@@ -260,13 +345,12 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
     return false;
   }
 
-  // 1. Copia a configuração sob lock curto (sem segurar mutex durante chamadas libobs!)
   MultistreamTarget target;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     for (const auto &ao : activeOutputs_) {
       if (ao.targetId == targetId && ao.output && obs_output_active(ao.output)) {
-        return true; // Já está transmitindo
+        return true;
       }
     }
     auto it = std::find_if(targets_.begin(), targets_.end(),
@@ -277,7 +361,6 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
     target = *it;
   }
 
-  // 2. Cria serviço RTMP com RAII
   ObsDataPtr svcSettings(obs_data_create());
   if (!svcSettings) return false;
   obs_data_set_string(svcSettings.get(), "server", target.rtmpUrl.c_str());
@@ -290,7 +373,6 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
     return false;
   }
 
-  // 3. Cria rtmp_output independente com RAII
   ObsOutputPtr output(
       obs_output_create("rtmp_output", ("coe_out_" + target.id).c_str(), nullptr, nullptr));
   if (!output) {
@@ -299,7 +381,6 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
   }
   obs_output_set_service(output.get(), service.get());
 
-  // 4. Obtém encoders principais (com refcount explícito para nunca ter dangling pointer!)
   ObsOutputPtr mainStream(obs_frontend_get_streaming_output());
   ObsEncoderPtr videoEncoder;
   ObsEncoderPtr audioEncoder;
@@ -322,7 +403,6 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
 
     videoEncoder.reset(obs_video_encoder_create(
         encId.c_str(), ("coe_venc_" + target.id).c_str(), vSettings.get(), nullptr));
-    // Fallback seguro para x264 caso GPU encoder escolhido não exista no PC
     if (!videoEncoder && encId != "obs_x264") {
       blog(LOG_WARNING,
            "[coe-multistream] Encoder %s indisponível para %s; usando fallback obs_x264.",
@@ -346,7 +426,6 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
                                 static_cast<uint32_t>(target.height));
   }
 
-  // 5. Áudio: reutiliza faixa principal (com refcount explícito) ou cria AAC dedicado na faixa VOD
   const size_t mixerIdx = static_cast<size_t>(std::clamp(target.audioTrack - 1, 0, 5));
   if (!target.useCustomVideo && target.audioTrack == 1 && mainStream) {
     obs_encoder_t *borrowedAudio = obs_output_get_audio_encoder(mainStream.get(), 0);
@@ -378,10 +457,9 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
   obs_output_set_video_encoder(output.get(), videoEncoder.get());
   obs_output_set_audio_encoder(output.get(), audioEncoder.get(), 0);
 
-  // 6. Inicia transmissão RTMP fora do mutex
   if (!obs_output_start(output.get())) {
     blog(LOG_ERROR, "[coe-multistream] Falha ao iniciar saída RTMP para %s", target.name.c_str());
-    return false; // RAII libera output, encoders e service automaticamente!
+    return false;
   }
 
   ActiveOutput ao;
@@ -392,7 +470,6 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
   ao.audioEncoder = audioEncoder.release();
   ao.lastCheckNs = os_gettime_ns();
 
-  // 7. Registra em activeOutputs_ sob lock (protegendo contra race condition de duplo start ou shutdown)
   bool discardDuplicate = false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -411,6 +488,7 @@ bool MultistreamManager::StartTarget(const std::string &targetId) {
     return !shuttingDown_.load(std::memory_order_acquire);
   }
 
+  NotifyChanged();
   blog(LOG_INFO, "[coe-multistream] Transmissão iniciada para %s (%dx%d @ %d kbps, Faixa %d)",
        target.name.c_str(), target.width, target.height, target.bitrateKbps, target.audioTrack);
   return true;
@@ -434,10 +512,24 @@ bool MultistreamManager::StopTarget(const std::string &targetId) {
 
   if (!found) return false;
 
-  // Para e libera recursos do libobs FORA do mutex (evita deadlock com sinais do OBS)
   ReleaseOutputObjects(detached);
+  NotifyChanged();
   blog(LOG_INFO, "[coe-multistream] Transmissão encerrada para destino %s", targetId.c_str());
   return true;
+}
+
+void MultistreamManager::StartAllEnabledTargets() {
+  if (shuttingDown_.load(std::memory_order_acquire)) return;
+  std::vector<std::string> ids;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto &t : targets_) {
+      if (t.enabled) ids.push_back(t.id);
+    }
+  }
+  for (const auto &id : ids) {
+    StartTarget(id);
+  }
 }
 
 void MultistreamManager::StopAllTargets() {
@@ -449,6 +541,7 @@ void MultistreamManager::StopAllTargets() {
   for (auto &ao : detached) {
     ReleaseOutputObjects(ao);
   }
+  NotifyChanged();
 }
 
 void MultistreamManager::OnMainStreamStarted() {

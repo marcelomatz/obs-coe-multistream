@@ -1,6 +1,6 @@
 ; Inno Setup Script — Instalador 1-Clique Windows para COE Streamers Multistream Plugin
 #define MyAppName "COE Streamers Multistream Plugin (OBS)"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "COE Family • COE Streamers"
 #define MyAppURL "https://coestreamers.com"
 
