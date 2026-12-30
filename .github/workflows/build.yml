@@ -51,24 +51,7 @@ jobs:
         shell: cmd
         run: |
           call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
-          powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-            "$ErrorActionPreference='Stop';" ^
-            "function Make-ImportLib($dllPath, $libOut) {" ^
-            "  $dllName = [System.IO.Path]::GetFileName($dllPath);" ^
-            "  $defOut = [System.IO.Path]::ChangeExtension($libOut, '.def');" ^
-            "  $lines = @('LIBRARY ' + $dllName, 'EXPORTS');" ^
-            "  $dump = & dumpbin /EXPORTS $dllPath;" ^
-            "  foreach ($line in $dump) {" ^
-            "    if ($line -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+([A-Za-z0-9_@?$]+)') {" ^
-            "      $lines += ('  ' + $Matches[1]);" ^
-            "    }" ^
-            "  }" ^
-            "  Set-Content -Encoding ASCII -Path $defOut -Value $lines;" ^
-            "  & lib /NOLOGO /MACHINE:X64 /DEF:$defOut /OUT:$libOut;" ^
-            "  if ($LASTEXITCODE -ne 0) { throw 'lib.exe failed for ' + $dllName }" ^
-            "}" ^
-            "Make-ImportLib 'obs-sdk\runtime\bin\64bit\obs.dll' 'obs-sdk\lib\obs.lib';" ^
-            "Make-ImportLib 'obs-sdk\runtime\bin\64bit\obs-frontend-api.dll' 'obs-sdk\lib\obs-frontend-api.lib';"
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-import-libs.ps1
 
       - name: Configure & Compile obs-coe-multistream.dll (MSVC 2022 x64 Release)
         shell: pwsh
