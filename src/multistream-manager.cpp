@@ -611,4 +611,14 @@ std::vector<TargetRuntimeStatus> MultistreamManager::GetStatuses() {
   return result;
 }
 
+bool MultistreamManager::HasActiveOutputs() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  for (const auto &ao : activeOutputs_) {
+    if (ao.output && obs_output_active(ao.output)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace coe

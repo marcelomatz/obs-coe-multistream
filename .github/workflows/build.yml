@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-2022
     env:
       OBS_VERSION: "30.2.3"
-      PLUGIN_VERSION: "1.1.0"
+      PLUGIN_VERSION: "1.2.0"
 
     steps:
       - name: Checkout plugin repo
@@ -121,6 +121,6 @@ jobs:
             gh release upload $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 --clobber
           } else {
             gh release create $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 `
-              --title "OBS COE Multistream v${env:PLUGIN_VERSION} (Painel Dock Visual no OBS)" `
-              --notes "Plugin nativo C++17 + Qt6 Dock visual 'COE Multistream' dentro do OBS Studio (Menu Paineis -> COE Multistream), com sincronizacao bidirecional com o painel COE Streamers."
+              --title "OBS COE Multistream v${env:PLUGIN_VERSION} (Auto-Update + Padrão OBS 33+)" `
+              --notes "Inclui Auto-Update nativo via Qt6::Network dentro do Dock 'COE Multistream' e instalação no diretório oficial OBS 33+ (ProgramData\obs-studio\plugins\obs-coe-multistream) sem aviso Legacy."
           }

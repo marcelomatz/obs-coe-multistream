@@ -1,4 +1,7 @@
 #include "multistream-dock.hpp"
+#include "plugin-updater.hpp"
+
+#include <obs-frontend-api.h>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -9,6 +12,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -252,13 +256,44 @@ MultistreamTarget TargetEditorDialog::BuildTarget() const {
 // MultistreamDock
 // ─────────────────────────────────────────────────────────────────────────────
 
-MultistreamDock::MultistreamDock(QWidget *parent) : QWidget(parent) {
+MultistreamDock::MultistreamDock(const QString &pluginVersion, QWidget *parent)
+    : QWidget(parent), updater_(new PluginUpdater(pluginVersion, this)) {
   setObjectName("coeMultistreamDockWidget");
   setMinimumWidth(280);
 
   auto *root = new QVBoxLayout(this);
   root->setContentsMargins(8, 8, 8, 8);
   root->setSpacing(8);
+
+  // Banner discreto de Auto-Update (oculto até detectar versão nova)
+  updateBanner_ = new QFrame(this);
+  updateBanner_->setVisible(false);
+  updateBanner_->setStyleSheet(
+      "QFrame { background: rgba(108, 109, 245, 0.16); border: 1px solid #6c6df5; border-radius: 8px; }");
+  auto *ubLayout = new QVBoxLayout(updateBanner_);
+  ubLayout->setContentsMargins(8, 7, 8, 7);
+  ubLayout->setSpacing(5);
+
+  auto *ubRow = new QHBoxLayout();
+  updateBannerLabel_ = new QLabel(updateBanner_);
+  updateBannerLabel_->setStyleSheet(
+      "border: none; background: transparent; color: #e0e7ff; font-size: 11px; font-weight: bold;");
+  updateNowBtn_ = new QPushButton("Atualizar", updateBanner_);
+  updateNowBtn_->setStyleSheet(
+      "QPushButton { background: #10b981; color: #051b14; font-weight: bold; border-radius: 5px; padding: 3px 9px; font-size: 11px; }"
+      "QPushButton:hover { background: #34d399; }");
+  connect(updateNowBtn_, &QPushButton::clicked, this, &MultistreamDock::OnInstallUpdateClicked);
+  ubRow->addWidget(updateBannerLabel_, 1);
+  ubRow->addWidget(updateNowBtn_);
+  ubLayout->addLayout(ubRow);
+
+  updateProgress_ = new QProgressBar(updateBanner_);
+  updateProgress_->setVisible(false);
+  updateProgress_->setRange(0, 100);
+  updateProgress_->setMaximumHeight(12);
+  ubLayout->addWidget(updateProgress_);
+
+  root->addWidget(updateBanner_);
 
   // Cabeçalho
   auto *header = new QHBoxLayout();
@@ -311,12 +346,73 @@ MultistreamDock::MultistreamDock(QWidget *parent) : QWidget(parent) {
   scroll->setWidget(cardsContainer_);
   root->addWidget(scroll, 1);
 
-  // Dica rodapé
-  auto *footer = new QLabel(
-      "Sincronizado com o painel COE Streamers (/painel/multistream)", this);
-  footer->setWordWrap(true);
-  footer->setStyleSheet("color: #64748b; font-size: 10px;");
-  root->addWidget(footer);
+  // Rodapé com versão + botão de verificar atualização
+  auto *footerRow = new QHBoxLayout();
+  versionStatusLabel_ = new QLabel(QString("v%1 • COE Streamers").arg(pluginVersion), this);
+  versionStatusLabel_->setStyleSheet("color: #64748b; font-size: 10px;");
+  checkUpdateBtn_ = new QPushButton("Atualizações", this);
+  checkUpdateBtn_->setStyleSheet(
+      "QPushButton { background: transparent; color: #94a3b8; border: 1px solid #334155; border-radius: 4px; padding: 2px 7px; font-size: 10px; }"
+      "QPushButton:hover { color: #e2e8f0; border-color: #6c6df5; }");
+  connect(checkUpdateBtn_, &QPushButton::clicked, this, &MultistreamDock::OnCheckUpdatesClicked);
+  footerRow->addWidget(versionStatusLabel_, 1);
+  footerRow->addWidget(checkUpdateBtn_);
+  root->addLayout(footerRow);
+
+  // Sinais do Auto-Updater
+  connect(updater_, &PluginUpdater::UpdateAvailable, this,
+          [this](const QString &latestVer, const QString &downloadUrl, const QString &) {
+            pendingUpdateVersion_ = latestVer;
+            pendingUpdateUrl_ = downloadUrl;
+            updateBannerLabel_->setText(QString("Nova versão v%1 disponível!").arg(latestVer));
+            updateNowBtn_->setEnabled(true);
+            updateNowBtn_->setText("Atualizar");
+            updateProgress_->setVisible(false);
+            updateBanner_->setVisible(true);
+            checkUpdateBtn_->setEnabled(true);
+          });
+
+  connect(updater_, &PluginUpdater::UpToDate, this,
+          [this](const QString &ver, bool userInitiated) {
+            checkUpdateBtn_->setEnabled(true);
+            versionStatusLabel_->setText(QString("v%1 • Atualizado").arg(ver));
+            if (userInitiated) {
+              QMessageBox::information(
+                  this, "COE Multistream",
+                  QString("Você já está na versão mais recente (v%1).").arg(ver));
+            }
+          });
+
+  connect(updater_, &PluginUpdater::UpdateError, this,
+          [this](const QString &msg, bool userInitiated) {
+            checkUpdateBtn_->setEnabled(true);
+            updateNowBtn_->setEnabled(true);
+            updateNowBtn_->setText("Atualizar");
+            updateProgress_->setVisible(false);
+            if (userInitiated) {
+              QMessageBox::warning(this, "COE Multistream — Atualização", msg);
+            }
+          });
+
+  connect(updater_, &PluginUpdater::DownloadStarted, this, [this](const QString &ver) {
+    updateNowBtn_->setEnabled(false);
+    updateNowBtn_->setText("Baixando...");
+    updateBannerLabel_->setText(QString("Baixando v%1...").arg(ver));
+    updateProgress_->setValue(0);
+    updateProgress_->setVisible(true);
+  });
+
+  connect(updater_, &PluginUpdater::DownloadProgress, this, [this](int pct) {
+    updateProgress_->setValue(pct);
+  });
+
+  connect(updater_, &PluginUpdater::InstallerLaunched, this, [this](const QString &ver) {
+    updateBannerLabel_->setText(QString("Instalando v%1 (reiniciando OBS)...").arg(ver));
+    updateProgress_->setValue(100);
+  });
+
+  // Checagem silenciosa em segundo plano 4s após abrir o OBS
+  QTimer::singleShot(4000, this, [this]() { updater_->CheckForUpdates(false); });
 
   // Timer leve de 1.5s para atualizar bitrate/status ao vivo
   statsTimer_ = new QTimer(this);
@@ -325,6 +421,23 @@ MultistreamDock::MultistreamDock(QWidget *parent) : QWidget(parent) {
   statsTimer_->start();
 
   RebuildCards();
+}
+
+void MultistreamDock::OnCheckUpdatesClicked() {
+  checkUpdateBtn_->setEnabled(false);
+  versionStatusLabel_->setText("Verificando...");
+  updater_->CheckForUpdates(true);
+}
+
+void MultistreamDock::OnInstallUpdateClicked() {
+  if (obs_frontend_streaming_active() || MultistreamManager::Instance().HasActiveOutputs()) {
+    QMessageBox::warning(
+        this, "Transmissão ao vivo ativa",
+        "Encerre sua transmissão antes de atualizar o plugin COE Multistream.");
+    return;
+  }
+  if (pendingUpdateUrl_.isEmpty()) return;
+  updater_->DownloadAndInstall(pendingUpdateUrl_, pendingUpdateVersion_);
 }
 
 void MultistreamDock::RefreshFromManager() {

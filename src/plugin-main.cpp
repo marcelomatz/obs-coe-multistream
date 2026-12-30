@@ -18,7 +18,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-coe-multistream", "en-US")
 namespace {
 
 constexpr const char *kDockId = "coe_multistream_dock";
-constexpr const char *kPluginVersion = "1.1.0";
+constexpr const char *kPluginVersion = "1.2.0";
 
 obs_websocket_vendor g_vendor = nullptr;
 QPointer<coe::MultistreamDock> g_dock;
@@ -130,7 +130,7 @@ bool obs_module_load(void) {
 
 void obs_module_post_load(void) {
   // 1. Cria o Dock visual nativo dentro do OBS (Menu Painéis -> COE Multistream)
-  auto *dock = new coe::MultistreamDock(nullptr);
+  auto *dock = new coe::MultistreamDock(QString::fromLatin1(kPluginVersion), nullptr);
   g_dock = dock;
   if (obs_frontend_add_dock_by_id(kDockId, "COE Multistream", dock)) {
     coe::MultistreamManager::Instance().SetOnChangedCallback([]() {

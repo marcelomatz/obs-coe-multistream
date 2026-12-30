@@ -9,11 +9,16 @@
 
 class QCheckBox;
 class QComboBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
+class QProgressBar;
+class QPushButton;
 class QSpinBox;
 
 namespace coe {
+
+class PluginUpdater;
 
 class TargetEditorDialog : public QDialog {
   Q_OBJECT
@@ -46,7 +51,7 @@ class MultistreamDock : public QWidget {
   Q_OBJECT
 
 public:
-  explicit MultistreamDock(QWidget *parent = nullptr);
+  explicit MultistreamDock(const QString &pluginVersion, QWidget *parent = nullptr);
   ~MultistreamDock() override = default;
 
 public slots:
@@ -57,11 +62,24 @@ private slots:
   void OnStartAllClicked();
   void OnStopAllClicked();
   void OnPollLiveStats();
+  void OnCheckUpdatesClicked();
+  void OnInstallUpdateClicked();
 
 private:
   void RebuildCards();
 
+  PluginUpdater *updater_ = nullptr;
+  QString pendingUpdateVersion_;
+  QString pendingUpdateUrl_;
+
+  QFrame *updateBanner_ = nullptr;
+  QLabel *updateBannerLabel_ = nullptr;
+  QPushButton *updateNowBtn_ = nullptr;
+  QProgressBar *updateProgress_ = nullptr;
+
   QLabel *summaryLabel_ = nullptr;
+  QLabel *versionStatusLabel_ = nullptr;
+  QPushButton *checkUpdateBtn_ = nullptr;
   QWidget *cardsContainer_ = nullptr;
   QVBoxLayout *cardsLayout_ = nullptr;
   QTimer *statsTimer_ = nullptr;

@@ -79,6 +79,7 @@ public:
   void OnMainStreamStopping();
 
   std::vector<TargetRuntimeStatus> GetStatuses();
+  bool HasActiveOutputs();
 
   static MultistreamTarget SanitizeTarget(MultistreamTarget raw);
   static bool IsValidRtmpUrl(const std::string &url);
