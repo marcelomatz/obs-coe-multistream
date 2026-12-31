@@ -70,8 +70,8 @@ if ($obsProc) {
 # Instala no padrão oficial OBS 33+
 New-Item -ItemType Directory -Force -Path $localeDir | Out-Null
 Copy-Item -Path $sourceDll -Destination $destDll -Force
-'PluginName="COE Streamers Multistream"' | Set-Content -Encoding UTF8 (Join-Path $localeDir "en-US.ini")
-'PluginName="COE Streamers Multistream"' | Set-Content -Encoding UTF8 (Join-Path $localeDir "pt-BR.ini")
+'PluginName="COE Studio & Multistream"' | Set-Content -Encoding UTF8 (Join-Path $localeDir "en-US.ini")
+'PluginName="COE Studio & Multistream"' | Set-Content -Encoding UTF8 (Join-Path $localeDir "pt-BR.ini")
 
 Write-Host "[OK] Plugin instalado em: $destDll" -ForegroundColor Green
 

@@ -1,8 +1,8 @@
 ; Inno Setup Script — Instalador 1-Clique Windows (Padrão Moderno OBS Studio 33+)
 ; Instala em: C:\ProgramData\obs-studio\plugins\obs-coe-multistream\obs-coe-multistream.dll
 ; Conforme https://obsproject.com/kb/legacy-plugin-locations (sem aviso "Legacy" no OBS 33+)
-#define MyAppName "COE Streamers Multistream Plugin (OBS)"
-#define MyAppVersion "1.3.1"
+#define MyAppName "COE Studio & Multistream Plugin (OBS)"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "COE Family • COE Streamers"
 #define MyAppURL "https://github.com/marcelomatz/obs-coe-multistream"
 

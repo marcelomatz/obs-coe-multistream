@@ -1,12 +1,13 @@
 #pragma once
 
-#include <QNetworkAccessManager>
+#include <QByteArray>
 #include <QObject>
-#include <QPointer>
 #include <QString>
 #include <QTimer>
 
-class QNetworkReply;
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 namespace coe {
 
@@ -29,10 +30,12 @@ struct ViewerCounts {
 };
 
 /**
- * Cliente SSE + REST (Qt6::Network) para conectar o Dock do OBS ao servidor COE Streamers:
- * - Recebe Multichat unificado em tempo real (Twitch, YouTube, Kick, Pix)
+ * Cliente SSE + REST via WinHTTP nativo (Windows SChannel TLS 1.2/1.3) para conectar o Dock do OBS
+ * ao servidor COE Streamers sem depender de plugins OpenSSL/TLS ausentes no Qt6 do OBS:
+ * - Suporta tanto http://127.0.0.1:3340 (local) quanto https://... (produção)
+ * - Recebe Multichat unificado em tempo real (Twitch, YouTube, Kick, Pix & Sustos)
  * - Recebe Contador de Audiência ao vivo
- * - Envia Título e Categoria da Live por plataforma
+ * - Envia Título e Jogo/Categoria da Live por plataforma
  */
 class CoeStudioClient : public QObject {
   Q_OBJECT
@@ -46,7 +49,7 @@ public:
 
   QString BaseUrl() const { return baseUrl_; }
   QString AlertToken() const { return alertToken_; }
-  bool IsConnected() const { return connected_; }
+  bool IsConnected() const { return connected_.load(std::memory_order_acquire); }
 
 public slots:
   void ConnectStream();
@@ -60,15 +63,32 @@ signals:
   void StreamMetaResult(bool ok, const QString &message);
 
 private:
-  void ProcessSseBuffer();
+  void StopSseWorker();
+  void JoinMetaWorker();
+  void ProcessSseChunkOnUi(const QByteArray &chunk);
   void HandleSseEvent(const QString &eventName, const QByteArray &data);
+
+#ifdef _WIN32
+  void AbortActiveSseHandles();
+#endif
 
   QString baseUrl_ = QStringLiteral("http://127.0.0.1:3340");
   QString alertToken_;
-  bool connected_ = false;
+  std::atomic<bool> connected_{false};
+  std::atomic<bool> sseStopRequested_{false};
+  std::atomic<uint64_t> sseGeneration_{0};
 
-  QNetworkAccessManager *nam_ = nullptr;
-  QPointer<QNetworkReply> sseReply_;
+  std::thread sseThread_;
+  std::thread metaThread_;
+  std::atomic<bool> metaBusy_{false};
+
+#ifdef _WIN32
+  std::mutex handleMutex_;
+  void *activeSseRequest_ = nullptr; // HINTERNET fechado para interromper leitura bloqueante imediatamente
+  void *activeSseConnect_ = nullptr;
+  void *activeSseSession_ = nullptr;
+#endif
+
   QByteArray sseBuffer_;
   QTimer *reconnectTimer_ = nullptr;
 };

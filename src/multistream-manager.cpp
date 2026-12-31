@@ -253,19 +253,35 @@ size_t MultistreamManager::SyncTargets(const std::vector<MultistreamTarget> &tar
 
   std::vector<MultistreamTarget> cleaned;
   std::unordered_set<std::string> seenIds;
+  std::unordered_set<std::string> enabledIds;
   cleaned.reserve(std::min(targets.size(), kMaxTargets));
 
   for (const auto &raw : targets) {
     if (cleaned.size() >= kMaxTargets) break;
     if (raw.id.empty() || !IsValidRtmpUrl(raw.rtmpUrl)) continue;
     if (!seenIds.insert(raw.id).second) continue;
-    cleaned.push_back(SanitizeTarget(raw));
+    MultistreamTarget sanitized = SanitizeTarget(raw);
+    if (sanitized.enabled) {
+      enabledIds.insert(sanitized.id);
+    }
+    cleaned.push_back(std::move(sanitized));
   }
 
+  // Identifica saídas ativas cujo destino foi removido ou desativado para encerrá-las sem órfãos
+  std::vector<std::string> orphanedOutputs;
   const size_t count = cleaned.size();
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto &ao : activeOutputs_) {
+      if (enabledIds.find(ao.targetId) == enabledIds.end()) {
+        orphanedOutputs.push_back(ao.targetId);
+      }
+    }
     targets_ = std::move(cleaned);
+  }
+
+  for (const auto &orphanId : orphanedOutputs) {
+    StopTarget(orphanId);
   }
 
   SaveToDisk();

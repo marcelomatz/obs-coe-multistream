@@ -14,7 +14,7 @@ jobs:
     runs-on: windows-2022
     env:
       OBS_VERSION: "30.2.3"
-      PLUGIN_VERSION: "1.3.1"
+      PLUGIN_VERSION: "1.4.0"
 
     steps:
       - name: Checkout plugin repo
@@ -121,6 +121,6 @@ jobs:
             gh release upload $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 --clobber
           } else {
             gh release create $tag dist/obs-coe-multistream.dll "dist/COE-Multistream-Setup-v${env:PLUGIN_VERSION}.exe" dist/Install-COE-Multistream.ps1 `
-              --title "OBS COE Studio & Multistream v${env:PLUGIN_VERSION} (Multichat + Stats + COE Audio + Cenas)" `
-              --notes "Dock completo de 5 abas (Live + Título/Categoria, Multichat, Audiência & Stats, COE Audio Broadcast -1 dB / VOD, Cenas & Fontes na ordem certa) + Dock destacável COE Audio + Auto-Update nativo."
+              --title "OBS COE Studio & Multistream v${env:PLUGIN_VERSION} (COE Audio no Mixer Nativo + Visual Broadcast OS)" `
+              --notes "v1.4.0: COE Audio integrado diretamente ao topo do Mixer de Áudio nativo do OBS (preservando os medidores VU 60fps e faders originais com Voz Limpa IA -1 dB e separação de música sem VOD em 1 clique), novo visual Broadcast OS alinhado ao website COE Streamers (3 abas em cápsula: Transmissão, Multichat, Estúdio), cliente SSE/HTTPS migrado 100% para WinHTTP nativo (zero dependência de OpenSSL/QtNetwork) e atualização in-place dos cards ao vivo."
           }

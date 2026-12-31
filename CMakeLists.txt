@@ -1,15 +1,16 @@
 cmake_minimum_required(VERSION 3.24)
-project(obs-coe-multistream VERSION 1.3.1 LANGUAGES CXX)
+project(obs-coe-multistream VERSION 1.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets)
 
 add_library(obs-coe-multistream MODULE
   src/plugin-main.cpp
+  src/coe-style.hpp
   src/multistream-manager.hpp
   src/multistream-manager.cpp
   src/multistream-dock.hpp
@@ -18,10 +19,10 @@ add_library(obs-coe-multistream MODULE
   src/plugin-updater.cpp
   src/coe-studio-client.hpp
   src/coe-studio-client.cpp
-  src/coe-audio-panel.hpp
-  src/coe-audio-panel.cpp
-  src/coe-scenes-panel.hpp
-  src/coe-scenes-panel.cpp
+  src/coe-mixer-enhancer.hpp
+  src/coe-mixer-enhancer.cpp
+  src/coe-scenes-builder.hpp
+  src/coe-scenes-builder.cpp
 )
 
 set_target_properties(obs-coe-multistream PROPERTIES
@@ -40,7 +41,6 @@ if(DEFINED OBS_SDK_INCLUDE_DIRS AND DEFINED OBS_LIB_FILE AND DEFINED OBS_FRONTEN
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
-    Qt6::Network
   )
 else()
   find_package(libobs REQUIRED)
@@ -55,7 +55,6 @@ else()
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets
-    Qt6::Network
   )
 endif()
 

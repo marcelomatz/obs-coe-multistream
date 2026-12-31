@@ -5,7 +5,7 @@
 #include <QMetaObject>
 #include <QPointer>
 
-#include "coe-audio-panel.hpp"
+#include "coe-mixer-enhancer.hpp"
 #include "multistream-dock.hpp"
 #include "multistream-manager.hpp"
 
@@ -19,30 +19,60 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-coe-multistream", "en-US")
 namespace {
 
 constexpr const char *kDockId = "coe_multistream_dock";
-constexpr const char *kAudioDockId = "coe_audio_dock";
-constexpr const char *kPluginVersion = "1.3.1";
+constexpr const char *kPluginVersion = "1.4.0";
 
 obs_websocket_vendor g_vendor = nullptr;
 QPointer<coe::MultistreamDock> g_dock;
-QPointer<coe::CoeAudioPanel> g_audioDock;
+QPointer<coe::CoeMixerEnhancer> g_mixerEnhancer;
 
 inline std::string SafeStr(const char *ptr) {
   return ptr ? std::string(ptr) : std::string();
 }
 
+void EnsureNativeMixerAttached() {
+  if (!g_mixerEnhancer) {
+    g_mixerEnhancer = new coe::CoeMixerEnhancer(nullptr);
+  }
+  if (!g_mixerEnhancer->parentWidget()) {
+    g_mixerEnhancer->AttachToObsNativeMixer();
+  }
+  if (g_dock) {
+    g_dock->SetMixerEnhancer(g_mixerEnhancer);
+  }
+}
+
 void on_frontend_event(enum obs_frontend_event event, void *) {
-  if (event == OBS_FRONTEND_EVENT_STREAMING_STARTED) {
+  if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
+    // Garante que o Mixer nativo do OBS já foi totalmente montado pelo OBSBasic
+    QMetaObject::invokeMethod(
+        g_dock ? static_cast<QObject *>(g_dock) : static_cast<QObject *>(g_mixerEnhancer),
+        []() {
+          EnsureNativeMixerAttached();
+          if (g_dock) g_dock->RefreshScenesFromObs();
+        },
+        Qt::QueuedConnection);
+  } else if (event == OBS_FRONTEND_EVENT_STREAMING_STARTED) {
     coe::MultistreamManager::Instance().OnMainStreamStarted();
   } else if (event == OBS_FRONTEND_EVENT_STREAMING_STOPPING ||
              event == OBS_FRONTEND_EVENT_STREAMING_STOPPED) {
     coe::MultistreamManager::Instance().OnMainStreamStopping();
   } else if (event == OBS_FRONTEND_EVENT_SCENE_CHANGED ||
-             event == OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED) {
+             event == OBS_FRONTEND_EVENT_SCENE_LIST_CHANGED ||
+             event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED ||
+             event == OBS_FRONTEND_EVENT_PROFILE_CHANGED) {
     if (g_dock) {
       QMetaObject::invokeMethod(g_dock, "RefreshScenesFromObs", Qt::QueuedConnection);
     }
+    if (g_mixerEnhancer) {
+      QMetaObject::invokeMethod(g_mixerEnhancer, "ScheduleRefreshChannels", Qt::QueuedConnection);
+    }
   } else if (event == OBS_FRONTEND_EVENT_EXIT) {
     coe::MultistreamManager::Instance().SetOnChangedCallback(nullptr);
+    if (g_mixerEnhancer) {
+      g_mixerEnhancer->DetachFromObsNativeMixer();
+      delete g_mixerEnhancer;
+      g_mixerEnhancer = nullptr;
+    }
     coe::MultistreamManager::Instance().Shutdown();
   }
 }
@@ -126,43 +156,55 @@ void handle_get_status(obs_data_t *, obs_data_t *response_data, void *) {
   obs_data_array_release(arr);
 }
 
+void handle_boost_native_audio(obs_data_t *, obs_data_t *response_data, void *) {
+  if (g_mixerEnhancer) {
+    QMetaObject::invokeMethod(
+        g_mixerEnhancer,
+        []() {
+          if (g_mixerEnhancer) {
+            g_mixerEnhancer->ApplyBroadcastVoiceAndVodProtection(false);
+          }
+        },
+        Qt::QueuedConnection);
+  }
+  if (response_data) {
+    obs_data_set_bool(response_data, "ok", static_cast<bool>(g_mixerEnhancer));
+  }
+}
+
 } // namespace
 
 bool obs_module_load(void) {
   coe::MultistreamManager::Instance().Initialize();
   obs_frontend_add_event_callback(on_frontend_event, nullptr);
-  blog(LOG_INFO, "[coe-multistream] Plugin COE Streamers Studio & Multistream v%s carregado.",
+  blog(LOG_INFO,
+       "[coe-multistream] Plugin COE Studio & Multistream v%s carregado (COE Audio integrado ao Mixer nativo).",
        kPluginVersion);
   return true;
 }
 
 void obs_module_post_load(void) {
-  // 1. Dock principal (5 abas: Live, Chat/Multichat, Stats, Áudio, Cenas)
-  auto *dock = new coe::MultistreamDock(QString::fromLatin1(kPluginVersion), nullptr);
+  // 1. Integra o COE Audio diretamente no topo do Mixer de Áudio nativo do OBS (sem criar 2º mixer!)
+  g_mixerEnhancer = new coe::CoeMixerEnhancer(nullptr);
+  g_mixerEnhancer->AttachToObsNativeMixer();
+
+  // 2. Dock único COE Studio (3 abas em cápsula Broadcast OS: Transmissão | Multichat | Estúdio)
+  auto *dock =
+      new coe::MultistreamDock(QString::fromLatin1(kPluginVersion), g_mixerEnhancer, nullptr);
   g_dock = dock;
-  if (obs_frontend_add_dock_by_id(kDockId, "COE Multistream", dock)) {
+  if (obs_frontend_add_dock_by_id(kDockId, "COE Studio", dock)) {
     coe::MultistreamManager::Instance().SetOnChangedCallback([]() {
       if (g_dock) {
         QMetaObject::invokeMethod(g_dock, "RefreshFromManager", Qt::QueuedConnection);
       }
     });
-    blog(LOG_INFO, "[coe-multistream] Dock principal 'COE Multistream' registrado no OBS.");
+    blog(LOG_INFO, "[coe-multistream] Dock principal 'COE Studio' registrado no OBS.");
   } else {
     delete dock;
     g_dock = nullptr;
   }
 
-  // 2. Dock destacável independente "COE Audio" (estilo mtzAudio embutido no OBS)
-  auto *audioDock = new coe::CoeAudioPanel(nullptr);
-  g_audioDock = audioDock;
-  if (obs_frontend_add_dock_by_id(kAudioDockId, "COE Audio", audioDock)) {
-    blog(LOG_INFO, "[coe-multistream] Dock destacável 'COE Audio' registrado no OBS.");
-  } else {
-    delete audioDock;
-    g_audioDock = nullptr;
-  }
-
-  // 3. Vendor obs-websocket
+  // 3. Vendor obs-websocket para sincronização remota pelo painel web COE Streamers
   g_vendor = obs_websocket_register_vendor("coe-multistream");
   if (!g_vendor) {
     blog(LOG_WARNING, "[coe-multistream] obs-websocket não encontrado; controle remoto desativado.");
@@ -173,19 +215,22 @@ void obs_module_post_load(void) {
   obs_websocket_vendor_register_request(g_vendor, "StartTarget", handle_start_target, nullptr);
   obs_websocket_vendor_register_request(g_vendor, "StopTarget", handle_stop_target, nullptr);
   obs_websocket_vendor_register_request(g_vendor, "GetTargetsStatus", handle_get_status, nullptr);
+  obs_websocket_vendor_register_request(g_vendor, "BoostNativeAudio", handle_boost_native_audio,
+                                        nullptr);
   blog(LOG_INFO, "[coe-multistream] Vendor obs-websocket 'coe-multistream' registrado.");
 }
 
 void obs_module_unload(void) {
   coe::MultistreamManager::Instance().SetOnChangedCallback(nullptr);
   obs_frontend_remove_event_callback(on_frontend_event, nullptr);
+  if (g_mixerEnhancer) {
+    g_mixerEnhancer->DetachFromObsNativeMixer();
+    delete g_mixerEnhancer;
+    g_mixerEnhancer = nullptr;
+  }
   if (g_dock) {
     obs_frontend_remove_dock(kDockId);
     g_dock = nullptr;
-  }
-  if (g_audioDock) {
-    obs_frontend_remove_dock(kAudioDockId);
-    g_audioDock = nullptr;
   }
   g_vendor = nullptr;
   coe::MultistreamManager::Instance().Shutdown();

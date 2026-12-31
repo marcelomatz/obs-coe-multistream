@@ -1,32 +1,24 @@
-# OBS COE Multistream Plugin (`obs-coe-multistream`)
+# OBS COE Studio & Multistream Plugin (`obs-coe-multistream` v1.4.0)
 
-Pacote isolado e pronto para distribuição separada do plugin nativo em **C++17** para **OBS Studio 30+**. Permite transmitir simultaneamente para múltiplas plataformas (**Twitch, YouTube Live, Kick, TikTok e RTMP customizado**) direto do OBS com **setup independente por plataforma** (resolução, FPS, bitrate, encoder e faixa de áudio VOD).
+Plugin nativo em **C++17 + Qt6** (Licença MIT) para **OBS Studio 30–33+** desenvolvido como parte do ecossistema **COE Streamers**.
 
-## Arquitetura & Segurança C++17
+> **Filosofia do Plugin:** aproveitar o que o OBS Studio já faz com excelência (medidores VU de 60 FPS, faders nativos, painéis de Cenas e Fontes) e incrementar o que falta para quem faz live ao vivo.
 
-- **RAII total (`ObsHandle<T, ReleaseFn>` + `BfreeDeleter`)**: todo `obs_data_t`, `obs_data_array_t`, `obs_service_t`, `obs_output_t`, `obs_encoder_t` e string `bfree` é liberado automaticamente em qualquer retorno antecipado — **zero memory leaks**.
-- **Sem dangling pointers**: ao reutilizar encoders da transmissão principal (`inherit`), adquire referência explícita via `obs_encoder_get_ref()` e libera no teardown.
-- **Sem deadlocks**: `mutex_` protege apenas snapshots em memória e nunca fica bloqueado durante `obs_output_start`, `obs_output_stop` ou `obs_output_release`.
-- **Shutdown determinístico**: `MultistreamManager::Shutdown()` é chamado em `OBS_FRONTEND_EVENT_EXIT` e `obs_module_unload()` (evitando crash-on-exit em destrutores estáticos após descarga do `libobs`).
-- **Sanitização estrita**: `SafeStr()` contra ponteiros nulos, dimensões sempre pares (`width & ~1`, `height & ~1`), validação de esquema `rtmp://`/`rtmps://`, limite máximo de 32 destinos e fallback automático para `obs_x264` se o encoder GPU não estiver disponível.
+## O que a `v1.4.0` entrega dentro do seu OBS
 
-## Instalação 1-Clique (Windows)
+1. **COE Áudio Integrado Direto no Mixer de Áudio Nativo do OBS (`MixerDock`)**:
+   - Sem segundo mixer concorrente e sem perder os medidores VU de 60 FPS do OBS!
+   - Barra compacta acoplada ao topo do Mixer nativo com **1-Clique `✨ Voz Limpa & -1 dB`** (aplica RNNoise IA, Noise Gate, Compressor Broadcast e Limitador `-1 dB` diretamente nos microfones e saídas que você já usa no OBS).
+   - Gaveta **`Gravação / VOD ▾`** para escolher em 1 clique quais canais saem ou não no vídeo salvo da live (`Faixa 2 VOD` configurada automaticamente no perfil do OBS para evitar bloqueios de música/DMCA), além do botão **`+ Canal Música`**.
+2. **Dock `COE Studio` com Visual Broadcast OS (3 Abas em Cápsula)**:
+   - **`Transmissão`**: Título e Jogo da Live + Multistream simultâneo (Twitch, YouTube, Kick, TikTok Celular 9:16 e RTMP) reaproveitando o encoder principal do OBS (**0% de peso extra no PC**) com atualização de bitrate *in-place* em tempo real.
+   - **`Multichat`**: pílulas rápidas (`Todos Juntos`, `Twitch`, `YouTube`, `Kick`, `Pix`) exibindo todos os chats unificados e alertas de Pix com Susto em tempo real.
+   - **`Estúdio`**: placar de público total somado entre plataformas, saúde da transmissão e automação em 1 clique para montar as cenas **`Pré Live` → `Live` → `Encerramento`** já conectadas aos seus Overlays COE.
+3. **100% WinHTTP Nativo no Windows (Zero Erro de TLS / OpenSSL)**:
+   - Auto-updater 1-clique e stream SSE/HTTPS usam a pilha TLS 1.2/1.3 nativa do Windows (`winhttp.lib`), funcionando sem depender de DLLs OpenSSL externas no Qt6 do OBS.
+4. **Padrão Unificado Oficial do OBS Studio 33+**:
+   - Instala em `C:\ProgramData\obs-studio\plugins\obs-coe-multistream\` (sem avisos de pasta legada).
 
-- **Via Instalador `.exe` (Inno Setup):** execute `COE-Multistream-Setup-v1.0.0.exe` — detecta a pasta do OBS pelo Registro, fecha o OBS se necessário e instala `obs-coe-multistream.dll` em `obs-plugins\64bit\`.
-- **Via Script 1-Clique do Painel (`/painel/multistream`):** clique em **Instalar Plugin OBS (1 Clique)** para baixar o pacote pronto (`Install-COE-Multistream.ps1` + `.dll` quando compilada em `dist/`).
+## Instalação 1-Clique (Windows x64)
 
-## Compilação Local (Windows x64)
-
-```powershell
-cmake -S packages/obs-multistream-plugin -B build/obs-plugin -G "Visual Studio 17 2022" -A x64 `
-  -DCMAKE_PREFIX_PATH="C:/obs-sdk" `
-  -DOBS_WEBSOCKET_INCLUDE_DIR="C:/obs-sdk/include"
-cmake --build build/obs-plugin --config Release
-```
-
-Para gerar o instalador `.exe` 1-clique com Inno Setup:
-
-```powershell
-Copy-Item build/obs-plugin/Release/obs-coe-multistream.dll packages/obs-multistream-plugin/dist/obs-coe-multistream.dll -Force
-iscc packages/obs-multistream-plugin/installer/coe-multistream.iss
-```
+Baixe e execute **`COE-Multistream-Setup-v1.4.0.exe`** na aba [**Releases**](https://github.com/marcelomatz/obs-coe-multistream/releases/latest) — ou, se você já tem a `v1.3.1+` instalada no OBS, basta clicar em **`Atualizações`** no rodapé do painel **COE** dentro do próprio OBS!
