@@ -19,7 +19,7 @@ OBS_MODULE_USE_DEFAULT_LOCALE("obs-coe-multistream", "en-US")
 namespace {
 
 constexpr const char *kDockId = "coe_multistream_dock";
-constexpr const char *kPluginVersion = "1.4.0";
+constexpr const char *kPluginVersion = "1.4.1";
 
 obs_websocket_vendor g_vendor = nullptr;
 QPointer<coe::MultistreamDock> g_dock;

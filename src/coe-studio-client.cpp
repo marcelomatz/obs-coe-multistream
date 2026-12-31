@@ -183,7 +183,7 @@ void CoeStudioClient::ConnectStream() {
     }
     const std::wstring wPath = pathAndQuery.toStdWString();
 
-    HINTERNET hSess = WinHttpOpen(L"obs-coe-studio/1.4.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    HINTERNET hSess = WinHttpOpen(L"obs-coe-studio/1.4.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSess) {
       if (self && !sseStopRequested_.load(std::memory_order_acquire)) {
@@ -383,7 +383,7 @@ void CoeStudioClient::ApplyStreamMeta(const QString &platform, const QString &ti
     QString resultMsg = QStringLiteral("Não foi possível atualizar título e jogo.");
 
     const bool isHttps = (url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0);
-    ScopedWinHttp sess(WinHttpOpen(L"obs-coe-studio/1.4.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    ScopedWinHttp sess(WinHttpOpen(L"obs-coe-studio/1.4.1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                    WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (sess) {
       WinHttpSetTimeouts(sess.h, 8000, 8000, 10000, 12000);

@@ -1,5 +1,6 @@
 #include "plugin-updater.hpp"
 
+#include <obs-frontend-api.h>
 #include <obs-module.h>
 
 #include <QDir>
@@ -11,6 +12,8 @@
 #include <QPointer>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTimer>
+#include <QWidget>
 
 #include <algorithm>
 #include <string>
@@ -437,9 +440,14 @@ void PluginUpdater::DownloadAndInstall(const QString &downloadUrl, const QString
         [self, destPath, safeVer]() {
           if (!self) return;
           const std::wstring wPath = QDir::toNativeSeparators(destPath).toStdWString();
-          const std::wstring wArgs = L"/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS";
-          const HINSTANCE res = ShellExecuteW(nullptr, L"runas", wPath.c_str(), wArgs.c_str(),
-                                              nullptr, SW_SHOWNORMAL);
+          const std::wstring wArgs = L"/SILENT";
+          // Usa "open" primeiro (o manifesto do Inno Setup solicita UAC mantendo o stub do usuário original)
+          HINSTANCE res = ShellExecuteW(nullptr, L"open", wPath.c_str(), wArgs.c_str(),
+                                        nullptr, SW_SHOWNORMAL);
+          if (reinterpret_cast<INT_PTR>(res) <= 32) {
+            res = ShellExecuteW(nullptr, L"runas", wPath.c_str(), wArgs.c_str(),
+                                nullptr, SW_SHOWNORMAL);
+          }
           if (reinterpret_cast<INT_PTR>(res) <= 32) {
             emit self->UpdateError(
                 QStringLiteral("Atualização cancelada ou sem permissão de administrador (UAC)."),
@@ -447,6 +455,12 @@ void PluginUpdater::DownloadAndInstall(const QString &downloadUrl, const QString
             return;
           }
           emit self->InstallerLaunched(safeVer);
+          // Fecha a janela principal do OBS graciosamente para liberar obs-coe-multistream.dll imediatamente
+          QTimer::singleShot(350, []() {
+            if (auto *mainWin = static_cast<QWidget *>(obs_frontend_get_main_window())) {
+              mainWin->close();
+            }
+          });
         },
         Qt::QueuedConnection);
 #else

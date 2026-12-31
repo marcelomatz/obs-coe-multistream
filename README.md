@@ -1,10 +1,10 @@
-# OBS COE Studio & Multistream Plugin (`obs-coe-multistream` v1.4.0)
+# OBS COE Studio & Multistream Plugin (`obs-coe-multistream` v1.4.1)
 
 Plugin nativo em **C++17 + Qt6** (Licença MIT) para **OBS Studio 30–33+** desenvolvido como parte do ecossistema **COE Streamers**.
 
 > **Filosofia do Plugin:** aproveitar o que o OBS Studio já faz com excelência (medidores VU de 60 FPS, faders nativos, painéis de Cenas e Fontes) e incrementar o que falta para quem faz live ao vivo.
 
-## O que a `v1.4.0` entrega dentro do seu OBS
+## O que a `v1.4.1` entrega dentro do seu OBS
 
 1. **COE Áudio Integrado Direto no Mixer de Áudio Nativo do OBS (`MixerDock`)**:
    - Sem segundo mixer concorrente e sem perder os medidores VU de 60 FPS do OBS!
@@ -21,4 +21,4 @@ Plugin nativo em **C++17 + Qt6** (Licença MIT) para **OBS Studio 30–33+** des
 
 ## Instalação 1-Clique (Windows x64)
 
-Baixe e execute **`COE-Multistream-Setup-v1.4.0.exe`** na aba [**Releases**](https://github.com/marcelomatz/obs-coe-multistream/releases/latest) — ou, se você já tem a `v1.3.1+` instalada no OBS, basta clicar em **`Atualizações`** no rodapé do painel **COE** dentro do próprio OBS!
+Baixe e execute **`COE-Multistream-Setup-v1.4.1.exe`** na aba [**Releases**](https://github.com/marcelomatz/obs-coe-multistream/releases/latest) — ou, se você já tem a `v1.3.1+` instalada no OBS, basta clicar em **`Atualizações`** no rodapé do painel **COE** dentro do próprio OBS!
